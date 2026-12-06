@@ -162,6 +162,25 @@ void DrawCtrBottomBackground(const Surface &out)
 		out.BlitFromSkipColorIndexZero(*BottomBackground, { 0, 0, 320, 240 }, { 0, 0 });
 }
 
+void DrawCtrBottomBackgroundOpaque(const Surface &out)
+{
+	if (!BottomBackgroundLoadAttempted)
+		LoadBottomBackground();
+	if (BottomBackground)
+		out.BlitFrom(*BottomBackground, { 0, 0, 320, 240 }, { 0, 0 });
+}
+
+void DrawCtrBottomBackgroundSubrect(const Surface &out, Rectangle rect)
+{
+	if (!BottomBackgroundLoadAttempted)
+		LoadBottomBackground();
+	if (BottomBackground) {
+		out.BlitFromSkipColorIndexZero(*BottomBackground,
+		    { rect.position.x, rect.position.y, rect.size.width, rect.size.height },
+		    rect.position);
+	}
+}
+
 void DrawCtrBarArtwork(const Surface &out, CtrBarArtwork bar, Point position, float fill)
 {
 	const size_t index = static_cast<size_t>(bar);
@@ -180,27 +199,43 @@ void DrawCtrBarArtwork(const Surface &out, CtrBarArtwork bar, Point position, fl
 	// Two slow counter-moving bands shade the liquid interior. Palette ramps
 	// preserve red/blue hues; borders and the fill height remain unchanged.
 	const unsigned phase = SDL_GetTicks() / 90 + (bar == CtrBarArtwork::Mana ? 16 : 0);
-	for (int y = 0; y < (vertical ? fillPixels : height); ++y) {
+	const int yLimit = vertical ? fillPixels : height;
+	const int xLimit = vertical ? width : fillPixels;
+	std::array<uint8_t, 256> srcCols {};
+	const bool useColsLut = xLimit <= static_cast<int>(srcCols.size());
+	if (useColsLut) {
+		for (int x = 0; x < xLimit; ++x)
+			srcCols[x] = static_cast<uint8_t>(x * sourceWidth / width);
+	}
+	const int rampStart = bar == CtrBarArtwork::Health ? PAL8_RED : PAL8_BLUE;
+	const int longRampStart = bar == CtrBarArtwork::Health ? PAL16_RED : PAL16_BLUE;
+	for (int y = 0; y < yLimit; ++y) {
+		const int dstY = position.y + (vertical ? height - fillPixels + y : y);
+		if (dstY < 0 || dstY >= out.h())
+			continue;
 		const int sourceY = (vertical ? height - fillPixels + y : y) * sourceHeight / height;
 		const uint8_t *srcRow = Bars[index]->at(0, sourceY);
-		for (int x = 0; x < (vertical ? width : fillPixels); ++x) {
-			// Reveal native artwork pixels; changing fill must not stretch the ornament.
-			const int sourceX = x * sourceWidth / width;
+		const int xStart = std::max(0, -position.x);
+		const int xEnd = std::min(xLimit, out.w() - position.x);
+		if (xStart >= xEnd)
+			continue;
+		uint8_t *dstRow = out.at(position.x, dstY);
+		const bool waveRow = vertical && y >= 3 && y < fillPixels - 3;
+		for (int x = xStart; x < xEnd; ++x) {
+			const int sourceX = useColsLut ? srcCols[x] : (x * sourceWidth / width);
 			uint8_t color = srcRow[sourceX];
-			if (vertical && x >= 3 && x < width - 3 && y >= 3 && y < fillPixels - 3) {
+			if (waveRow && x >= 3 && x < width - 3) {
 				const unsigned wave = (x * 2 + y + phase) & 31;
 				const unsigned counterWave = (y * 2 - x + phase / 2) & 31;
 				const int shade = wave < 5 ? 1 : 0;
 				const int highlight = counterWave < 3 ? 1 : 0;
-				const int rampStart = bar == CtrBarArtwork::Health ? PAL8_RED : PAL8_BLUE;
-				const int longRampStart = bar == CtrBarArtwork::Health ? PAL16_RED : PAL16_BLUE;
 				if (color >= rampStart && color < rampStart + 8)
 					color = std::clamp<int>(color + shade - highlight, rampStart, rampStart + 7);
 				else if (color >= longRampStart && color < longRampStart + 16)
 					color = std::clamp<int>(color + shade - highlight, longRampStart, longRampStart + 15);
 			}
 			if (color != 0)
-				out.SetPixel({ position.x + x, position.y + (vertical ? height - fillPixels + y : y) }, color);
+				dstRow[x] = color;
 		}
 	}
 }

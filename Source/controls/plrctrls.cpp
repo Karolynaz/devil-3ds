@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <list>
 
 #ifdef USE_SDL3
@@ -369,44 +370,83 @@ void FindRangedTarget()
 
 void FindMeleeTarget()
 {
+#ifdef __3DS__
+	static uint16_t visitedGen[MAXDUNX][MAXDUNY] = {};
+	static uint16_t currentGen = 0;
+	if (++currentGen == 0) {
+		std::memset(visitedGen, 0, sizeof(visitedGen));
+		currentGen = 1;
+	}
+	auto isVisited = [&](int x, int y) { return visitedGen[x][y] == currentGen; };
+	auto markVisited = [&](int x, int y) { visitedGen[x][y] = currentGen; };
+
+	struct SearchNode {
+		uint8_t x, y, steps;
+	};
+	static SearchNode queueBuf[4096];
+	size_t qHead = 0;
+	size_t qTail = 0;
+	auto queueEmpty = [&]() { return qHead >= qTail; };
+	auto queuePush = [&](int x, int y, int steps) {
+		if (qTail < std::size(queueBuf)) {
+			queueBuf[qTail++] = { static_cast<uint8_t>(x), static_cast<uint8_t>(y), static_cast<uint8_t>(steps) };
+		}
+	};
+	auto queuePop = [&]() -> SearchNode { return queueBuf[qHead++]; };
+#else
 	bool visited[MAXDUNX][MAXDUNY] = { {} };
-	int maxSteps = 25; // Max steps for FindPath is 25
-	int rotations = 0;
-	bool canTalk = false;
+	auto isVisited = [&](int x, int y) { return visited[x][y]; };
+	auto markVisited = [&](int x, int y) { visited[x][y] = true; };
 
 	struct SearchNode {
 		int x, y;
 		int steps;
 	};
 	std::list<SearchNode> queue;
+	auto queueEmpty = [&]() { return queue.empty(); };
+	auto queuePush = [&](int x, int y, int steps) { queue.push_back({ x, y, steps }); };
+	auto queuePop = [&]() -> SearchNode {
+		const SearchNode n = queue.front();
+		queue.pop_front();
+		return n;
+	};
+#endif
+
+	int maxSteps = 25; // Max steps for FindPath is 25
+	int rotations = 0;
+	bool canTalk = false;
 
 	const Player &myPlayer = *MyPlayer;
 
 	{
 		const int startX = myPlayer.position.future.x;
 		const int startY = myPlayer.position.future.y;
-		visited[startX][startY] = true;
-		queue.push_back({ startX, startY, 0 });
+		if (startX >= 0 && startX < MAXDUNX && startY >= 0 && startY < MAXDUNY) {
+			markVisited(startX, startY);
+			queuePush(startX, startY, 0);
+		}
 	}
 
-	while (!queue.empty()) {
-		const SearchNode node = queue.front();
-		queue.pop_front();
+	while (!queueEmpty()) {
+		const SearchNode node = queuePop();
 
 		for (auto pathDir : PathDirs) {
 			const int dx = node.x + pathDir.deltaX;
 			const int dy = node.y + pathDir.deltaY;
 
-			if (visited[dx][dy])
+			if (dx < 0 || dx >= MAXDUNX || dy < 0 || dy >= MAXDUNY)
+				continue;
+
+			if (isVisited(dx, dy))
 				continue; // already visisted
 
 			if (node.steps > maxSteps) {
-				visited[dx][dy] = true;
+				markVisited(dx, dy);
 				continue;
 			}
 
 			if (!PosOkPlayer(myPlayer, { dx, dy })) {
-				visited[dx][dy] = true;
+				markVisited(dx, dy);
 
 				if (dMonster[dx][dy] != 0) {
 					const int mi = std::abs(dMonster[dx][dy]) - 1;
@@ -430,8 +470,8 @@ void FindMeleeTarget()
 			}
 
 			if (CanStep({ node.x, node.y }, { dx, dy })) {
-				queue.push_back({ dx, dy, node.steps + 1 });
-				visited[dx][dy] = true;
+				queuePush(dx, dy, node.steps + 1);
+				markVisited(dx, dy);
 			}
 		}
 	}

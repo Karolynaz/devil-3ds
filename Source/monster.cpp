@@ -3239,6 +3239,8 @@ MonsterSpritesData LoadMonsterSpritesData(const MonsterData &monsterData)
 	result.data = std::unique_ptr<std::byte[]>(new std::byte[accumulatedSize]);
 	for (size_t i = 0; i < clxData.size(); ++i) {
 		memcpy(&result.data[result.offsets[i]], clxData[i].data(), clxData[i].size());
+		clxData[i].clear();
+		clxData[i].shrink_to_fit();
 	}
 #endif
 

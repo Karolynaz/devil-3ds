@@ -103,6 +103,16 @@ void PlaySfxPriv(TSFX *pSFX, bool loc, Point position)
 		return;
 	}
 
+#ifdef __3DS__
+	constexpr uint8_t HeroClassMask = sfx_WARRIOR | sfx_ROGUE | sfx_SORCERER | sfx_MONK;
+	if ((pSFX->bFlags & sfx_STREAM) != 0 && (pSFX->bFlags & HeroClassMask) != 0 && pSFX->pSnd != nullptr) {
+		stream_stop();
+		if (pSFX->pSnd->DSB.IsLoaded())
+			snd_play_snd(pSFX->pSnd.get(), lVolume, lPan, *GetOptions().Audio.soundVolume);
+		return;
+	}
+#endif
+
 	if ((pSFX->bFlags & sfx_STREAM) != 0) {
 		StreamPlay(pSFX, lVolume, lPan);
 		return;
@@ -182,13 +192,23 @@ void PrivSoundInit(uint8_t bLoadMask)
 
 	if (sgSFX.empty()) LoadEffectsData();
 
+#ifdef __3DS__
+	constexpr uint8_t HeroClassMask = sfx_WARRIOR | sfx_ROGUE | sfx_SORCERER | sfx_MONK;
+	const bool preloadHeroBarks = !gbIsMultiplayer && (bLoadMask & HeroClassMask) != 0;
+#endif
+
 	for (auto &sfx : sgSFX) {
 		if (sfx.bFlags == 0 || sfx.pSnd != nullptr) {
 			continue;
 		}
 
 		if ((sfx.bFlags & sfx_STREAM) != 0) {
+#ifdef __3DS__
+			if (!preloadHeroBarks || (sfx.bFlags & HeroClassMask) == 0)
+				continue;
+#else
 			continue;
+#endif
 		}
 
 		if ((sfx.bFlags & bLoadMask) == 0) {

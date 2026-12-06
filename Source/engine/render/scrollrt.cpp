@@ -5,6 +5,8 @@
  */
 #include "engine/render/scrollrt.h"
 #ifdef __3DS__
+#include "controls/game_controls.h"
+#include "platform/ctr/display.hpp"
 #include "platform/ctr/ui.hpp"
 #include "platform/ctr/world_surface.hpp"
 #endif
@@ -53,6 +55,7 @@
 #include "levels/dun_tile.hpp"
 #include "levels/gendung.h"
 #include "levels/tile_properties.hpp"
+#include "levels/trigs.h"
 #include "lighting.h"
 #include "lua/lua_event.hpp"
 #include "minitext.h"
@@ -83,6 +86,7 @@
 #include "utils/log.hpp"
 #include "utils/sdl_compat.h"
 #include "utils/sdl_thread.h"
+#include "utils/static_vector.hpp"
 #include "utils/str_cat.hpp"
 
 #ifndef USE_SDL1
@@ -133,7 +137,7 @@ constexpr auto RightFrameDisplacement = Displacement { DunFrameWidth, 0 };
 /**
  * @brief Contains all Missile at rendering position
  */
-ankerl::unordered_dense::map<WorldTilePosition, std::vector<Missile *>> MissilesAtRenderingTile;
+ankerl::unordered_dense::map<WorldTilePosition, StaticVector<Missile *, 16>> MissilesAtRenderingTile;
 
 /**
  * @brief Could the missile (at the next game tick) collide? This method is a simplified version of CheckMissileCol (for example without random).
@@ -192,18 +196,25 @@ void UpdateMissileRendererData(Missile &m)
 		return;
 
 	// The new tile could be invalid, so don't advance to it.
-	// We search the last offset that is in the old (valid) tile.
-	// Implementation note: If someone knows the correct math to calculate this without the loop, I would really appreciate it.
-	while (m.position.tile != m.position.tileForRendering) {
-		progress -= 1;
-
-		if (progress <= 0) {
-			m.position.tileForRendering = m.position.tile;
-			m.position.offsetForRendering = m.position.offset;
-			return;
+	// Binary search the largest progress in [0, progress - 1] that stays in m.position.tile.
+	int lo = 0;
+	int hi = progress - 1;
+	int best = 0;
+	while (lo <= hi) {
+		const int mid = (lo + hi) >> 1;
+		UpdateMissilePositionForRendering(m, mid);
+		if (m.position.tileForRendering == m.position.tile) {
+			best = mid;
+			lo = mid + 1;
+		} else {
+			hi = mid - 1;
 		}
-
-		UpdateMissilePositionForRendering(m, progress);
+	}
+	if (best == 0) {
+		m.position.tileForRendering = m.position.tile;
+		m.position.offsetForRendering = m.position.offset;
+	} else {
+		UpdateMissilePositionForRendering(m, best);
 	}
 }
 
@@ -213,7 +224,9 @@ void UpdateMissilesRendererData()
 
 	for (auto &m : Missiles) {
 		UpdateMissileRendererData(m);
-		MissilesAtRenderingTile[m.position.tileForRendering].push_back(&m);
+		auto &bucket = MissilesAtRenderingTile[m.position.tileForRendering];
+		if (bucket.size() < 16)
+			bucket.push_back(&m);
 	}
 }
 
@@ -1382,22 +1395,102 @@ void DrawView(const Surface &out, Point startPosition)
 	DebugCoordsMap.clear();
 #endif
 #ifdef __3DS__
-	// Render the native 400x240 world view; UI pixels stay independent. The top of
-	// `out` is cleared to the key index, so the presenter shows the world in
-	// every pixel that the UI below does not draw.
-	CtrWorldBeginFrame(out);
-	const Surface &worldOut = CtrWorldSurface();
+	// Opaque top-screen panels cover the entire 400x240 top screen, so skip rendering
+	// the hidden 3D/isometric world and overlays behind them.
+	const bool ctrOpaqueTopPanel = (CharFlag || QuestLogIsOpen || SpellbookFlag || (invflag && !IsVisualStoreOpen))
+	    && !MyPlayerIsDead && !HelpFlag && !ChatLogFlag && !DoomFlag && !Is3DSVisualStoreSalePending()
+	    && !IsPlayerInStore() && !qtextflag && !SpellSelectFlag;
+	if (ctrOpaqueTopPanel) {
+		CtrWorldClearUiKeys(out);
+	} else {
+		// Render the native 400x240 world view; UI pixels stay independent. The top of
+		// `out` is cleared to the key index, so the presenter shows the world in
+		// every pixel that the UI below does not draw.
+		CtrWorldBeginFrame(out);
+		const Surface &worldOut = CtrWorldSurface();
+		Displacement offset = {};
+		CalcFirstTilePosition(startPosition, offset);
+		DrawGame(worldOut, startPosition, offset);
+		if (AutomapActive && !gmenu_is_active()) {
+			DrawAutomap(worldOut.subregion(0, 0, GetViewportWidth(), GetViewportHeight()));
+		}
+#ifdef _DEBUG
+		bool debugGridTextNeeded = IsDebugGridTextNeeded();
+		if (debugGridTextNeeded || DebugGrid) {
+			// force redrawing or debug stuff stays on panel on 640x480 resolution
+			RedrawEverything();
+			std::string debugGridText;
+			bool megaTiles = IsDebugGridInMegatiles();
+
+			for (auto [dunCoordVal, pixelCoords] : DebugCoordsMap) {
+				Point dunCoords = { dunCoordVal % MAXDUNX, dunCoordVal / MAXDUNX };
+				if (megaTiles && (dunCoords.x % 2 == 1 || dunCoords.y % 2 == 1))
+					continue;
+				if (megaTiles)
+					pixelCoords += Displacement { 0, TILE_HEIGHT / 2 };
+				if (*GetOptions().Graphics.zoom)
+					pixelCoords *= 2;
+				if (debugGridTextNeeded && GetDebugGridText(dunCoords, debugGridText)) {
+					Size tileSize = { TILE_WIDTH, TILE_HEIGHT };
+					if (*GetOptions().Graphics.zoom)
+						tileSize *= 2;
+					DrawString(worldOut, debugGridText, { pixelCoords - Displacement { 0, tileSize.height }, tileSize },
+					    { .flags = UiFlags::ColorRed | UiFlags::AlignCenter | UiFlags::VerticalCenter });
+				}
+				if (DebugGrid) {
+					int halfTileWidth = TILE_WIDTH / 2;
+					int halfTileHeight = TILE_HEIGHT / 2;
+					if (*GetOptions().Graphics.zoom) {
+						halfTileWidth *= 2;
+						halfTileHeight *= 2;
+					}
+					const Point center { pixelCoords.x + halfTileWidth, pixelCoords.y - halfTileHeight };
+
+					if (megaTiles) {
+						halfTileWidth *= 2;
+						halfTileHeight *= 2;
+					}
+
+					const uint8_t col = PAL16_BEIGE;
+					for (const auto &[originX, dx] : { std::pair(center.x - halfTileWidth, 1), std::pair(center.x + halfTileWidth, -1) }) {
+						const int dy = 1;
+						Point from { originX, center.y };
+						int height = halfTileHeight;
+						if (worldOut.InBounds(from) && worldOut.InBounds(from + Displacement { 2 * dx * height, dy * height })) {
+							uint8_t *dst = worldOut.at(from.x, from.y);
+							const int pitch = worldOut.pitch();
+							while (height-- > 0) {
+								*dst = col;
+								dst += dx;
+								*dst = col;
+								dst += dx;
+								dst += static_cast<ptrdiff_t>(dy * pitch);
+							}
+						} else {
+							while (height-- > 0) {
+								worldOut.SetPixel(from, col);
+								from.x += dx;
+								worldOut.SetPixel(from, col);
+								from.x += dx;
+								from.y += dy;
+							}
+						}
+					}
+				}
+			}
+		}
+#endif
+		// Labels and HUD belong to the flat UI, shared by both eyes.
+		DrawItemNameLabels(out);
+		DrawMonsterHealthBar(out);
+		DrawFloatingNumbers(out, startPosition, offset);
+	}
 #else
 	const Surface &worldOut = out;
-#endif
 	Displacement offset = {};
 	CalcFirstTilePosition(startPosition, offset);
 	DrawGame(worldOut, startPosition, offset);
-	if (AutomapActive
-#ifdef __3DS__
-	    && !gmenu_is_active()
-#endif
-	) {
+	if (AutomapActive) {
 		DrawAutomap(worldOut.subregion(0, 0, GetViewportWidth(), GetViewportHeight()));
 	}
 #ifdef _DEBUG
@@ -1472,6 +1565,7 @@ void DrawView(const Surface &out, Point startPosition)
 	DrawItemNameLabels(out);
 	DrawMonsterHealthBar(out);
 	DrawFloatingNumbers(out, startPosition, offset);
+#endif
 
 	if (IsPlayerInStore() && !qtextflag)
 		DrawSText(out);
@@ -1510,7 +1604,10 @@ void DrawView(const Surface &out, Point startPosition)
 				DrawString(*TopPanelBuffer, _("(Y) Drop"), { { 16, 207 }, { 150, 18 } },
 				    { .flags = UiFlags::ColorWhitegold | UiFlags::KerningFitSpacing });
 			}
-			out.ScaleBlitFromPreservingDownscale(*TopPanelBuffer, MakeSdlRect(0, 0, 400, 240), MakeSdlRect(0, 0, gnScreenWidth, 240));
+			if (ctrOpaqueTopPanel)
+				CtrWorldSetCustomFrame(TopPanelBuffer->at(0, 0), TopPanelBuffer->pitch());
+			else
+				out.ScaleBlitFromPreservingDownscale(*TopPanelBuffer, MakeSdlRect(0, 0, 400, 240), MakeSdlRect(0, 0, gnScreenWidth, 240));
 			// The original gold entry widgets still use the legacy panel canvas.
 			if (DropGoldFlag || IsWithdrawGoldOpen) {
 				FillRect(*SidePanelBuffer, 0, 0, SidePanelSize.width, SidePanelSize.height, 0);
@@ -1528,7 +1625,10 @@ void DrawView(const Surface &out, Point startPosition)
 		}
 	} else if (SpellbookFlag) {
 		DrawSpellBook(*TopPanelBuffer);
-		out.ScaleBlitFromPreservingDownscale(*TopPanelBuffer, MakeSdlRect(0, 0, 400, 240), MakeSdlRect(0, 0, gnScreenWidth, 240));
+		if (ctrOpaqueTopPanel)
+			CtrWorldSetCustomFrame(TopPanelBuffer->at(0, 0), TopPanelBuffer->pitch());
+		else
+			out.ScaleBlitFromPreservingDownscale(*TopPanelBuffer, MakeSdlRect(0, 0, 400, 240), MakeSdlRect(0, 0, gnScreenWidth, 240));
 	}
 #else
 	if (invflag) {
@@ -1552,7 +1652,10 @@ void DrawView(const Surface &out, Point startPosition)
 			DrawChr(*TopPanelBuffer);
 		else
 			DrawQuestLog(*TopPanelBuffer);
-		out.ScaleBlitFromPreservingDownscale(*TopPanelBuffer, MakeSdlRect(0, 0, 400, 240), MakeSdlRect(0, 0, gnScreenWidth, 240));
+		if (ctrOpaqueTopPanel)
+			CtrWorldSetCustomFrame(TopPanelBuffer->at(0, 0), TopPanelBuffer->pitch());
+		else
+			out.ScaleBlitFromPreservingDownscale(*TopPanelBuffer, MakeSdlRect(0, 0, 400, 240), MakeSdlRect(0, 0, gnScreenWidth, 240));
 	} else if (IsVisualStoreOpen || (IsStashOpen && !invflag)) {
 		FillRect(*SidePanelBuffer, 0, 0, SidePanelSize.width, SidePanelSize.height, 0);
 		if (IsStashOpen) {
@@ -2039,59 +2142,170 @@ void DrawCtrBottomHud(const Surface &out)
 	if (!buffer)
 		buffer.emplace(320, 240);
 	Surface &hud = *buffer;
-	FillRect(hud, 0, 0, 320, 240, 0);
-	DrawCtrBarArtwork(hud, CtrBarArtwork::Health, CtrBottomHealthBar.position, std::clamp(MyPlayer->_pHPPer, 0, 81) / 81.0f);
-	DrawCtrBarArtwork(hud, CtrBarArtwork::Mana, CtrBottomManaBar.position, std::clamp(MyPlayer->_pManaPer, 0, 81) / 81.0f);
-	DrawCtrBottomBackground(hud);
-	DrawCtrInvBelt(hud);
-	DrawCtrHudSpellIcons(hud);
-	PrepareCtrHudOverlay(CtrExperienceFill(), !gmenu_is_active(), MyPlayerIsDead);
-	DrawInfoBox(hud);
-	if (SpellbookFlag)
-		DrawCtrSpellDescription(hud);
-	auto drawBarValue = [&hud](int currValue, int maxValue, int centerX, int y) {
-		const std::string text = StrCat(currValue, "/", maxValue);
-		const UiFlags color = UiFlags::ColorGold;
-		const int textWidth = GetLineWidth(text, GameFont12, 0);
-		const int x = std::max(1, centerX - textWidth / 2);
-		DrawString(hud, text, { { x - 1, y }, { hud.w() - (x - 1), 0 } },
-		    { .flags = UiFlags::ColorBlack | UiFlags::KerningFitSpacing, .spacing = 0 });
-		DrawString(hud, text, { { x + 1, y }, { hud.w() - (x + 1), 0 } },
-		    { .flags = UiFlags::ColorBlack | UiFlags::KerningFitSpacing, .spacing = 0 });
-		DrawString(hud, text, { { x, y - 1 }, { hud.w() - x, 0 } },
-		    { .flags = UiFlags::ColorBlack | UiFlags::KerningFitSpacing, .spacing = 0 });
-		DrawString(hud, text, { { x, y + 1 }, { hud.w() - x, 0 } },
-		    { .flags = UiFlags::ColorBlack | UiFlags::KerningFitSpacing, .spacing = 0 });
-		DrawString(hud, text, { { x, y }, { hud.w() - x, 0 } },
-		    { .flags = color | UiFlags::KerningFitSpacing, .spacing = 0 });
-	};
 
-	if (*GetOptions().Gameplay.showHealthValues) {
-		const int currHP = std::max(0, MyPlayer->_pHitPoints >> 6);
-		const int maxHP = MyPlayer->_pMaxHP >> 6;
-		drawBarValue(currHP, maxHP,
-		    CtrBottomHealthBar.position.x + CtrBottomHealthBar.size.width / 2,
-		    CtrBottomHealthBar.position.y - 15);
+	const Player &player = *MyPlayer;
+	const uint32_t ticks = SDL_GetTicks();
+	const int hpPer = std::clamp(player._pHPPer, 0, 81);
+	const int manaPer = std::clamp(player._pManaPer, 0, 81);
+	const int currHP = std::max(0, player._pHitPoints >> 6);
+	const int maxHP = player._pMaxHP >> 6;
+	const bool noMana = HasAnyOf(player._pIFlags, ItemSpecialEffect::NoMana);
+	const int currMana = (noMana || player.hasNoMana()) ? 0 : std::max(0, player._pMana >> 6);
+	const int maxMana = noMana ? 0 : player._pMaxMana >> 6;
+	const bool showHP = *GetOptions().Gameplay.showHealthValues;
+	const bool showMana = *GetOptions().Gameplay.showManaValues;
+	const unsigned wavePhase = ticks / 90;
+	const int draggedBeltSlot = CtrHudDraggedBeltSlot();
+	const Point draggedPos = draggedBeltSlot >= 0
+	    ? Point { std::clamp(MousePosition.x * 320 / gnScreenWidth - 11, 0, 298),
+	          std::clamp(MousePosition.y - 240 - 11, 0, 218) }
+	    : Point { -1, -1 };
+	const bool gmenuActive = gmenu_is_active();
+	const int expFill = CtrExperienceFill();
+
+	uint64_t dynamicHash = 14695981039346656037ULL;
+	auto mix = [&dynamicHash](uint64_t v) {
+		dynamicHash ^= v;
+		dynamicHash *= 1099511628211ULL;
+	};
+	mix(hpPer);
+	mix(manaPer);
+	mix(currHP);
+	mix(maxHP);
+	mix(currMana);
+	mix(maxMana);
+	mix(showHP ? 1 : 0);
+	mix(showMana ? 1 : 0);
+	mix(wavePhase);
+	mix(SpellbookFlag ? 1 : 0);
+	mix(MyPlayerIsDead ? 1 : 0);
+	mix(gmenuActive ? 1 : 0);
+	mix(draggedBeltSlot);
+	mix(draggedPos.x);
+	mix(draggedPos.y);
+	mix(pcursinvitem);
+	mix(pcursitem);
+	mix(pcursmonst);
+	mix(reinterpret_cast<uintptr_t>(ObjectUnderCursor));
+	mix(reinterpret_cast<uintptr_t>(PlayerUnderCursor));
+	mix(PortraitIdUnderCursor);
+	mix(trigflag ? 1 : 0);
+	mix(SpellSelectFlag ? 1 : 0);
+	mix(pcurs);
+	mix(leveltype);
+	mix(player.HoldItem.IDidx);
+	mix(player.HoldItem._iSeed);
+	mix(player.HoldItem._iCreateInfo);
+	mix(player.HoldItem._ivalue);
+	mix(static_cast<uint64_t>(player._pRSpell));
+	mix(static_cast<uint64_t>(player._pRSplType));
+	mix(player._pAblSpells);
+	mix(player._pMemSpells);
+	mix(player._pISpells);
+	mix(player._pScrlSpells);
+	for (int slot = 1; slot < CtrSpellShortcutCount; ++slot) {
+		mix(static_cast<uint64_t>(player._pSplHotKey[slot]));
+		mix(static_cast<uint64_t>(player._pSplTHotKey[slot]));
 	}
-	if (*GetOptions().Gameplay.showManaValues) {
-		const int currMana = (HasAnyOf(MyPlayer->_pIFlags, ItemSpecialEffect::NoMana) || MyPlayer->hasNoMana()) ? 0 : std::max(0, MyPlayer->_pMana >> 6);
-		const int maxMana = HasAnyOf(MyPlayer->_pIFlags, ItemSpecialEffect::NoMana) ? 0 : MyPlayer->_pMaxMana >> 6;
-		drawBarValue(currMana, maxMana,
-		    CtrBottomManaBar.position.x + CtrBottomManaBar.size.width / 2,
-		    CtrBottomManaBar.position.y - 15);
+	for (int slot = 0; slot < MaxBeltItems; ++slot) {
+		const Item &item = player.SpdList[slot];
+		mix(item._iCurs);
+		mix(item._iMiscId);
+		mix(static_cast<uint64_t>(item._iSpell));
+		mix(item._iSeed);
 	}
-	if (MyPlayerIsDead) {
-		uint8_t *dst = hud.begin();
-		uint8_t *tbl = GetPauseTRN();
-		for (int h = hud.h(); h != 0; h--, dst += hud.pitch() - hud.w()) {
-			for (int w = hud.w(); w != 0; w--) {
-				if (leveltype != DTYPE_HELL || *dst >= 32)
-					*dst = tbl[*dst];
-				dst++;
+
+	static uint64_t lastDynamicHash = 0;
+	static bool hudInitialized = false;
+	static bool lastInfoActive = false;
+	static uint32_t lastHintBucket = 0;
+	const uint32_t hintBucket = ticks / 500;
+	const bool mustRebuild = !hudInitialized
+	    || IsRedrawEverything()
+	    || SpellbookFlag
+	    || lastInfoActive
+	    || !InfoString.empty()
+	    || hintBucket != lastHintBucket
+	    || dynamicHash != lastDynamicHash;
+
+	if (mustRebuild) {
+		hudInitialized = true;
+		lastDynamicHash = dynamicHash;
+		lastHintBucket = hintBucket;
+
+		DrawCtrBottomBackgroundOpaque(hud);
+		FillRect(hud, CtrBottomHealthBar.position.x, CtrBottomHealthBar.position.y,
+		    CtrBottomHealthBar.size.width, CtrBottomHealthBar.size.height, 0);
+		FillRect(hud, CtrBottomManaBar.position.x, CtrBottomManaBar.position.y,
+		    CtrBottomManaBar.size.width, CtrBottomManaBar.size.height, 0);
+		DrawCtrBarArtwork(hud, CtrBarArtwork::Health, CtrBottomHealthBar.position, hpPer / 81.0f);
+		DrawCtrBarArtwork(hud, CtrBarArtwork::Mana, CtrBottomManaBar.position, manaPer / 81.0f);
+		DrawCtrBottomBackgroundSubrect(hud, CtrBottomHealthBar);
+		DrawCtrBottomBackgroundSubrect(hud, CtrBottomManaBar);
+		DrawCtrInvBelt(hud);
+		DrawCtrHudSpellIcons(hud);
+		DrawInfoBox(hud);
+		lastInfoActive = !InfoString.empty();
+		if (SpellbookFlag)
+			DrawCtrSpellDescription(hud);
+
+		auto drawBarValue = [&hud](int currValue, int maxValue, int centerX, int y) {
+			const std::string text = StrCat(currValue, "/", maxValue);
+			const UiFlags color = UiFlags::ColorGold;
+			const int textWidth = GetLineWidth(text, GameFont12, 0);
+			const int x = std::max(1, centerX - textWidth / 2);
+			DrawString(hud, text, { { x - 1, y }, { hud.w() - (x - 1), 0 } },
+			    { .flags = UiFlags::ColorBlack | UiFlags::KerningFitSpacing, .spacing = 0 });
+			DrawString(hud, text, { { x + 1, y }, { hud.w() - (x + 1), 0 } },
+			    { .flags = UiFlags::ColorBlack | UiFlags::KerningFitSpacing, .spacing = 0 });
+			DrawString(hud, text, { { x, y - 1 }, { hud.w() - x, 0 } },
+			    { .flags = UiFlags::ColorBlack | UiFlags::KerningFitSpacing, .spacing = 0 });
+			DrawString(hud, text, { { x, y + 1 }, { hud.w() - x, 0 } },
+			    { .flags = UiFlags::ColorBlack | UiFlags::KerningFitSpacing, .spacing = 0 });
+			DrawString(hud, text, { { x, y }, { hud.w() - x, 0 } },
+			    { .flags = color | UiFlags::KerningFitSpacing, .spacing = 0 });
+		};
+
+		if (showHP) {
+			drawBarValue(currHP, maxHP,
+			    CtrBottomHealthBar.position.x + CtrBottomHealthBar.size.width / 2,
+			    CtrBottomHealthBar.position.y - 15);
+		}
+		if (showMana) {
+			drawBarValue(currMana, maxMana,
+			    CtrBottomManaBar.position.x + CtrBottomManaBar.size.width / 2,
+			    CtrBottomManaBar.position.y - 15);
+		}
+		if (MyPlayerIsDead) {
+			uint8_t *dst = hud.begin();
+			uint8_t *tbl = GetPauseTRN();
+			const bool isHell = (leveltype == DTYPE_HELL);
+			for (int h = hud.h(); h != 0; h--, dst += hud.pitch() - hud.w()) {
+				for (int w = hud.w(); w != 0; w--) {
+					if (!isHell || *dst >= 32)
+						*dst = tbl[*dst];
+					dst++;
+				}
 			}
 		}
 	}
-	out.ScaleBlitFrom(hud, { 0, 0, 320, 240 }, { 0, 240, gnScreenWidth, 240 });
+
+	PrepareCtrHudOverlay(expFill, !gmenuActive, MyPlayerIsDead);
+
+	const bool hasBottomOverlay = ChatFlag
+	    || gmenuActive
+	    || HelpFlag
+	    || qtextflag
+	    || DoomFlag
+	    || (*GetOptions().Gameplay.showMultiplayerPartyInfo && PartySidePanelOpen)
+	    || (*GetOptions().Gameplay.floatingInfoBox && !FloatingInfoString.empty())
+	    || MousePosition.y >= 160;
+	if (!hasBottomOverlay) {
+		CTR_SetBottomFrame({ hud.at(0, 0), hud.pitch(), mustRebuild });
+	} else {
+		CTR_SetBottomFrame({});
+		out.ScaleBlitFrom(hud, { 0, 0, 320, 240 }, { 0, 240, gnScreenWidth, 240 });
+	}
 }
 #endif
 
@@ -2142,12 +2356,8 @@ void DrawAndBlit()
 
 	nthread_UpdateProgressToNextGameTick();
 
-	this_sdl_thread::yield();
-#ifdef __3DS__
-	const Uint32 blackColor = SDL_MapRGB(out.surface->format, 0, 0, 0);
-	SDL_Rect bottomRect = MakeSdlRect(0, 240, gnScreenWidth, gnScreenHeight - 240);
-	SDL_FillRect(out.surface, &bottomRect, blackColor);
-#endif
+	if (gbIsMultiplayer)
+		this_sdl_thread::yield();
 	DrawView(out, ViewPosition);
 #ifdef __3DS__
 	DrawCtrBottomHud(out);
@@ -2194,7 +2404,8 @@ void DrawAndBlit()
 
 	lua::GameDrawComplete();
 
-	this_sdl_thread::yield();
+	if (gbIsMultiplayer)
+		this_sdl_thread::yield();
 	DrawMain(hgt, drawInfoBox, drawHealth, drawMana, drawBelt, drawControlButtons);
 
 #ifdef _DEBUG

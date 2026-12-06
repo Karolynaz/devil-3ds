@@ -1467,22 +1467,27 @@ void DrawCtrScaledItem(const Surface &out, const Item &item, Rectangle target, b
 	if (highlighted)
 		ClxDrawOutline(*source, GetOutlineColor(item, true), { 0, sourceSize.height - 1 }, sprite);
 	DrawItem(item, *source, { 0, sourceSize.height - 1 }, sprite);
+	std::array<uint8_t, ScratchSize> srcCols {};
+	for (int x = 0; x < target.size.width; ++x)
+		srcCols[x] = static_cast<uint8_t>(x * sourceSize.width / target.size.width);
 	for (int y = 0; y < target.size.height; ++y) {
 		const int dstY = target.position.y + y;
 		if (dstY < 0 || dstY >= out.h() || (logicalCanvas && (dstY < screenY || dstY >= screenY + 240)))
 			continue;
+		const uint8_t *srcRow = source->at(0, y * sourceSize.height / target.size.height);
+		uint8_t *dstRow = out.at(0, dstY);
 		for (int x = 0; x < target.size.width; ++x) {
 			const int nativeX = target.position.x + x;
-			const uint8_t color = *source->at(x * sourceSize.width / target.size.width, y * sourceSize.height / target.size.height);
+			const uint8_t color = srcRow[srcCols[x]];
 			if (color == 0) continue;
 			if (!logicalCanvas) {
-				if (nativeX >= 0 && nativeX < out.w()) *out.at(nativeX, dstY) = color;
+				if (nativeX >= 0 && nativeX < out.w()) dstRow[nativeX] = color;
 				continue;
 			}
 			if (nativeX < 0 || nativeX >= screenWidth) continue;
 			const int first = CtrNativeColumn(nativeX, screenWidth);
 			const int last = CtrNativeColumn(nativeX + 1, screenWidth);
-			for (int dstX = first; dstX < last; ++dstX) *out.at(dstX, dstY) = color;
+			for (int dstX = first; dstX < last; ++dstX) dstRow[dstX] = color;
 		}
 	}
 }
@@ -1584,11 +1589,17 @@ void DrawCtrInvBelt(const Surface &out)
 		DrawItem(item, *icon, { 0, IconSourceSize }, sprite);
 
 		const Rectangle target = CtrBottomBeltSlot(slot);
+		std::array<uint8_t, 32> beltSrcX {};
+		const int beltW = std::min<int>(target.size.width, beltSrcX.size());
+		for (int x = 0; x < beltW; ++x)
+			beltSrcX[x] = static_cast<uint8_t>(x * IconSourceSize / target.size.width);
 		for (int y = 0; y < target.size.height; ++y) {
-			for (int x = 0; x < target.size.width; ++x) {
-				const uint8_t color = *icon->at(x * IconSourceSize / target.size.width, y * IconSourceSize / target.size.height);
+			const uint8_t *srcRow = icon->at(0, y * IconSourceSize / target.size.height);
+			uint8_t *dstRow = out.at(target.position.x, target.position.y + y);
+			for (int x = 0; x < beltW; ++x) {
+				const uint8_t color = srcRow[beltSrcX[x]];
 				if (color != 0)
-					*out.at(target.position.x + x, target.position.y + y) = color;
+					dstRow[x] = color;
 			}
 		}
 	}

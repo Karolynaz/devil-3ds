@@ -41,7 +41,10 @@ std::atomic_uint ResumeCount { 0 };
 
 void ctr_process_resume()
 {
-	if (!ResumePending.exchange(false, std::memory_order_acq_rel)) return;
+	if (!ResumePending.load(std::memory_order_relaxed))
+		return;
+	if (!ResumePending.exchange(false, std::memory_order_acq_rel))
+		return;
 	// Run only after SDL's aptMainLoop has returned: APT restore hooks run
 	// before DSP wake-up completes. Never stop/reopen audio or join workers
 	// from a hook while the SDK is restoring those same services.
@@ -143,6 +146,9 @@ void ctr_sys_init()
 
 	if (ctr_is_n3ds())
 		osSetSpeedupEnable(true);
+
+	// Allow background threads to use Core 1 (SysCore) on both O3DS and N3DS.
+	APT_SetAppCpuTimeLimit(30);
 
 	shouldDisableBacklight = ctr_should_disable_backlight();
 

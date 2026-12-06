@@ -100,7 +100,9 @@
 #include "restrict.h"
 
 #ifdef __3DS__
+#include "controls/game_controls.h"
 #include "engine/palette.h"
+#include "platform/ctr/display.hpp"
 #include "platform/ctr/ui_background.hpp"
 #include "platform/ctr/keyboard.h"
 #include "platform/ctr/system.h"
@@ -233,6 +235,10 @@ void FreeGame()
 	music_stop();
 }
 
+#ifdef __3DS__
+bool CtrTargetScanDirty = true;
+#endif
+
 bool ProcessInput()
 {
 #ifdef __3DS__
@@ -254,8 +260,39 @@ bool ProcessInput()
 #ifdef __vita__
 		FinishSimulatedMouseClicks(MousePosition);
 #endif
+#ifdef __3DS__
+		const bool gamepadWorldFocus = ControlMode == ControlTypes::Gamepad && !IsPointAndClick()
+		    && !invflag && !CharFlag && !QuestLogIsOpen && !SpellbookFlag
+		    && !IsPlayerInStore() && !IsStashOpen && !IsVisualStoreOpen
+		    && !SpellSelectFlag && !qtextflag && !DoomFlag;
+		if (!gamepadWorldFocus) {
+			CheckCursMove();
+			plrctrls_after_check_curs_move();
+			CtrTargetScanDirty = true;
+		} else {
+			// Skip CheckCursMove() since plrctrls_after_check_curs_move() discards its results.
+			// World tile positions only change on 20 Hz game ticks or facing/input changes.
+			static Direction lastFacing = Direction::South;
+			static SpellID lastRSpell = SpellID::Invalid;
+			static GameActionType lastHeld = GameActionType_NONE;
+			static bool lastMenuActive = false;
+			if (CtrTargetScanDirty
+			    || MyPlayer->_pdir != lastFacing
+			    || MyPlayer->_pRSpell != lastRSpell
+			    || ControllerActionHeld != lastHeld
+			    || lastMenuActive) {
+				plrctrls_after_check_curs_move();
+				lastFacing = MyPlayer->_pdir;
+				lastRSpell = MyPlayer->_pRSpell;
+				lastHeld = ControllerActionHeld;
+				CtrTargetScanDirty = false;
+			}
+			lastMenuActive = false;
+		}
+#else
 		CheckCursMove();
 		plrctrls_after_check_curs_move();
+#endif
 		RepeatPlayerAction();
 	}
 
@@ -983,6 +1020,8 @@ void RunCtrChatSession()
 		else if (IsCustomEvent(event.type)) gameEvents.push_back(event);
 	}
 	for (SDL_Event &queued : gameEvents) SDL_PushEvent(&queued);
+	CTR_InvalidateFramePresenter();
+	Reset3DSInputAfterResume();
 	RedrawEverything();
 }
 #endif
@@ -1042,6 +1081,9 @@ void RunGameLoop(interface_mode uMsg)
 				break;
 			}
 			HandleMessage(event, modState);
+#ifdef __3DS__
+			CtrTargetScanDirty = true;
+#endif
 		}
 		if (!gbRunGame)
 			break;
@@ -1063,7 +1105,8 @@ void RunGameLoop(interface_mode uMsg)
 		if (!runGameLoop) {
 			if (processInput)
 				ProcessInput();
-			DvlNet_ProcessNetworkPackets();
+			if (gbIsMultiplayer)
+				DvlNet_ProcessNetworkPackets();
 			if (!drawGame)
 				continue;
 			RedrawViewport();
@@ -1071,8 +1114,12 @@ void RunGameLoop(interface_mode uMsg)
 			continue;
 		}
 
+#ifdef __3DS__
+		CtrTargetScanDirty = true;
+#endif
 		ProcessGameMessagePackets();
-		this_sdl_thread::yield();
+		if (gbIsMultiplayer)
+			this_sdl_thread::yield();
 		if (game_loop(gbGameLoopStartup))
 			diablo_color_cyc_logic();
 		gbGameLoopStartup = false;
@@ -2974,8 +3021,7 @@ int DiabloMain(int argc, char **argv)
 	LoadLanguageArchive();
 
 	ApplicationInit();
-	LuaInitialize();
-	if (!demo::IsRunning()) SaveOptions();
+	LuaInitialize(false);
 
 	// Finally load game data
 	LoadGameArchives();

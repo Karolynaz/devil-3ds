@@ -738,7 +738,8 @@ void Draw3DSMenuSymbol(const Surface &out)
 		UiMenuSymbol->ScaleBlitFromPreservingDownscale(native, MakeSdlRect(0,0,320,240), MakeSdlRect(0,0,640,240));
 		UiMenuSymbolPalette = logical_palette;
 	}
-	out.BlitFromSkipColorIndexZero(*UiMenuSymbol, {0,0,640,240}, {(out.w()-640)/2,240});
+	if (UiMenuSymbol)
+		out.BlitFrom(*UiMenuSymbol, {0,0,640,240}, {(out.w()-640)/2,240});
 }
 
 void Prepare3DSMenuTitleBackground()
@@ -1026,7 +1027,8 @@ void UiClearScreen()
 #ifdef __3DS__
 	CtrWorldClearFrame();
 	SDL_FillSurfaceRect(DiabloUiSurface(), nullptr, 0);
-	Draw3DSMenuSymbol(Surface(DiabloUiSurface()));
+	if (!ArtBackground || !gb3DSBackgroundIsTitle)
+		Draw3DSMenuSymbol(Surface(DiabloUiSurface()));
 #else
 	if (!ArtBackground || gnScreenWidth > (*ArtBackground)[0].width() || gnScreenHeight > (*ArtBackground)[0].height()) {
 		SDL_FillSurfaceRect(DiabloUiSurface(), nullptr, 0);
@@ -1134,13 +1136,22 @@ void RenderCtrImage(ClxSprite sprite, SDL_Rect rect, bool centered, bool allowUp
 	RenderClxSprite(*scratch, sprite, { 0, 0 });
 	const int firstX = CtrNativeColumn(std::max(x, 0), screenWidth);
 	const int lastX = CtrNativeColumn(std::min(x + size.width, screenWidth), screenWidth);
+	if (firstX >= lastX)
+		return;
+	std::array<int16_t, 640> srcCols {};
+	for (int dstX = firstX; dstX < lastX; ++dstX) {
+		const int imageX = CtrInverseColumn(dstX, screenWidth) - x;
+		srcCols[dstX] = (imageX >= 0 && imageX < size.width)
+		    ? static_cast<int16_t>(imageX * sprite.width() / size.width)
+		    : -1;
+	}
 	for (int dstY = std::max(y, screenY); dstY < std::min(y + size.height, screenY + 240); ++dstY) {
 		const uint8_t *src = scratch->at(0, (dstY - y) * sprite.height() / size.height);
 		uint8_t *dst = out.at(0, dstY);
 		for (int dstX = firstX; dstX < lastX; ++dstX) {
-			const int imageX = CtrInverseColumn(dstX, screenWidth) - x;
-			if (imageX < 0 || imageX >= size.width) continue;
-			const uint8_t color = src[imageX * sprite.width() / size.width];
+			const int16_t sx = srcCols[dstX];
+			if (sx < 0) continue;
+			const uint8_t color = src[sx];
 			if (color != 0) dst[dstX] = color;
 		}
 	}
@@ -1175,20 +1186,27 @@ void Render(const UiImageClx &uiImage)
 			return;
 		}
 		if (gb3DSBackgroundIsTitle) {
-			static OwnedSurface titleScratch(640, 480);
-			SDL_FillSurfaceRect(titleScratch.surface, nullptr, 0);
-			RenderClxSprite(titleScratch, sprite, { 0, 0 });
-			static OwnedSurface titleTop(400, 240);
-			titleTop.BlitFrom(titleScratch, MakeSdlRect(120, 0, 400, 240), { 0, 0 });
-			out.ScaleBlitFromPreservingDownscale(titleTop, MakeSdlRect(0, 0, 400, 240), MakeSdlRect(0, 0, 640, 240));
+			static std::unique_ptr<OwnedSurface> cachedTitleTop;
+			static const void *cachedTitleSpriteData = nullptr;
+			if (!cachedTitleTop || cachedTitleSpriteData != sprite.pixelData()) {
+				OwnedSurface titleScratch(640, 480);
+				SDL_FillSurfaceRect(titleScratch.surface, nullptr, 0);
+				RenderClxSprite(titleScratch, sprite, { 0, 0 });
+				OwnedSurface titleTop(400, 240);
+				titleTop.BlitFrom(titleScratch, MakeSdlRect(120, 0, 400, 240), { 0, 0 });
+				cachedTitleTop = std::make_unique<OwnedSurface>(640, 240);
+				cachedTitleTop->ScaleBlitFromPreservingDownscale(titleTop, MakeSdlRect(0, 0, 400, 240), MakeSdlRect(0, 0, 640, 240));
+				cachedTitleSpriteData = sprite.pixelData();
+			}
+			out.BlitFrom(*cachedTitleTop, { 0, 0, 640, 240 }, { 0, 0 });
 			SDL_Rect bottomRect = MakeSdlRect(0, 240, out.w(), 240);
 			SDL_FillSurfaceRect(out.surface, &bottomRect, 0);
 			Draw3DSMenuSymbol(out);
 			return;
 		}
 		// Share the menu watermark across hero, settings and network screens.
-		SDL_FillSurfaceRect(out.surface, nullptr, 0);
-		Draw3DSMenuSymbol(out);
+		SDL_Rect topRect = MakeSdlRect(0, 0, out.w(), 240);
+		SDL_FillSurfaceRect(out.surface, &topRect, 0);
 		return;
 	}
 

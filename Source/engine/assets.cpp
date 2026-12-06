@@ -50,6 +50,52 @@ namespace {
 // from user overrides so they do not trigger the multiplayer integrity gate.
 std::vector<std::string> BundledModPaths;
 #endif
+#ifdef __3DS__
+std::vector<std::string> PrefOverrideTopEntries;
+bool PrefOverrideScanned = false;
+
+bool IsIgnoredPrefFile(std::string_view name)
+{
+	const auto dot = name.rfind('.');
+	if (dot == std::string_view::npos)
+		return false;
+	const std::string ext = AsciiStrToLower(name.substr(dot));
+	return ext == ".mpq" || ext == ".sv" || ext == ".hsv" || ext == ".ini"
+	    || ext == ".log" || ext == ".txt" || ext == ".bak"
+	    || ext == ".3dsx" || ext == ".cia" || ext == ".elf";
+}
+
+void ScanPrefOverrideEntries()
+{
+	PrefOverrideTopEntries.clear();
+	PrefOverrideScanned = true;
+	const std::string &pref = paths::PrefPath();
+	if (pref.empty())
+		return;
+	for (const std::string &dir : ListDirectories(pref.c_str())) {
+		std::string lower = AsciiStrToLower(dir);
+		if (lower != "mods")
+			PrefOverrideTopEntries.push_back(std::move(lower));
+	}
+	for (const std::string &file : ListFiles(pref.c_str())) {
+		if (!IsIgnoredPrefFile(file))
+			PrefOverrideTopEntries.push_back(AsciiStrToLower(file));
+	}
+	std::sort(PrefOverrideTopEntries.begin(), PrefOverrideTopEntries.end());
+	PrefOverrideTopEntries.erase(std::unique(PrefOverrideTopEntries.begin(), PrefOverrideTopEntries.end()), PrefOverrideTopEntries.end());
+}
+
+bool PrefMayContainOverride(std::string_view relativePath)
+{
+	if (!PrefOverrideScanned)
+		return true;
+	if (PrefOverrideTopEntries.empty())
+		return false;
+	const auto slash = relativePath.find('/');
+	const std::string top = AsciiStrToLower(slash == std::string_view::npos ? relativePath : relativePath.substr(0, slash));
+	return std::binary_search(PrefOverrideTopEntries.begin(), PrefOverrideTopEntries.end(), top);
+}
+#endif
 
 #ifdef UNPACKED_MPQS
 char *FindUnpackedMpqFile(char *relativePath)
@@ -211,6 +257,10 @@ AssetRef FindAsset(std::string_view filename)
 	// Files in the `PrefPath()` directory can override MPQ contents.
 	{
 		for (const auto &overridePath : OverridePaths) {
+#ifdef __3DS__
+			if (overridePath == paths::PrefPath() && !PrefMayContainOverride(relativePath))
+				continue;
+#endif
 			const std::string path = overridePath + relativePath;
 			result.directHandle = OpenOptionalRWops(path);
 			if (result.directHandle != nullptr) {
@@ -794,6 +844,9 @@ void LoadModArchives(std::span<const std::string_view> modnames)
 		}
 	}
 	OverridePaths.emplace_back(paths::PrefPath());
+#ifdef __3DS__
+	ScanPrefOverrideEntries();
+#endif
 
 	int priority = 10000;
 	auto paths = GetMPQSearchPaths();

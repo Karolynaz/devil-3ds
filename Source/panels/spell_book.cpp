@@ -67,11 +67,15 @@ const std::vector<SpellID> &KnownCtrSpells()
 	static std::vector<SpellID> result;
 	static uint64_t cachedKnown = 0;
 	static SpellID cachedSkill = SpellID::Invalid;
+	static bool cachedHellfire = false;
+	static bool initialized = false;
 	const auto skill = GetPlayerStartingLoadoutForClass(player._pClass).skill;
-	if (known == cachedKnown && skill == cachedSkill)
+	if (initialized && known == cachedKnown && skill == cachedSkill && gbIsHellfire == cachedHellfire)
 		return result;
+	initialized = true;
 	cachedKnown = known;
 	cachedSkill = skill;
+	cachedHellfire = gbIsHellfire;
 	result.clear();
 	result.reserve(static_cast<size_t>(SpellID::LAST));
 	const auto append = [&](SpellID spell) {
@@ -174,6 +178,8 @@ SpellType CtrSpellSource(SpellID spell)
 	const auto mask = GetSpellBitmask(spell);
 	if ((InspectPlayer->_pAblSpells & mask) != 0)
 		return SpellType::Skill;
+	if ((InspectPlayer->_pMemSpells & mask) != 0)
+		return SpellType::Spell;
 	if ((InspectPlayer->_pISpells & mask) != 0)
 		return SpellType::Charges;
 	return SpellType::Spell;
@@ -186,14 +192,32 @@ Rectangle CompactTabRect(int page)
 	return { { 16 + page * step, CtrSpellTabsY }, { step - 4, CtrSpellTabHeight } };
 }
 
-SpellID FocusedCtrSpell()
+int HoveredCtrSpellTab(Point point)
 {
-	const Point point = CtrScreenToTop(MousePosition);
-	if (point.y >= CtrSpellRowsY && point.y < CtrSpellRowsY + CtrSpellRowsPerPage * CtrSpellRowHeight) {
+	const int pages = CtrSpellbookPageCount();
+	for (int page = 0; page < pages; ++page) {
+		if (CompactTabRect(page).contains(point))
+			return page;
+	}
+	return -1;
+}
+
+SpellID HoveredCtrSpell(Point point)
+{
+	if (point.x >= 20 && point.x < 380
+	    && point.y >= CtrSpellRowsY && point.y < CtrSpellRowsY + CtrSpellRowsPerPage * CtrSpellRowHeight) {
 		const auto spell = GetSpellFromSpellPage(SpellbookTab, (point.y - CtrSpellRowsY) / CtrSpellRowHeight);
 		if (IsValidSpell(spell))
 			return spell;
 	}
+	return SpellID::Invalid;
+}
+
+SpellID FocusedCtrSpell()
+{
+	const SpellID spell = HoveredCtrSpell(CtrScreenToTop(MousePosition));
+	if (IsValidSpell(spell))
+		return spell;
 	return GetSpellFromSpellPage(SpellbookTab, 0);
 }
 
@@ -316,6 +340,9 @@ void DrawSpellBook3DS(const Surface &out)
 	    { .flags = UiFlags::AlignCenter | UiFlags::ColorWhite, .spacing = 0 });
 	const Player &player = *InspectPlayer;
 	const uint64_t spells = player._pMemSpells | player._pISpells | player._pAblSpells;
+	const Point topMouse = CtrScreenToTop(MousePosition);
+	const int hoveredTab = HoveredCtrSpellTab(topMouse);
+	const SpellID hoveredSpell = HoveredCtrSpell(topMouse);
 	constexpr int iconX = 22;
 	constexpr int nameX = 58;
 	const int nameWidth = 378 - nameX;
@@ -326,7 +353,7 @@ void DrawSpellBook3DS(const Surface &out)
 		if (!IsValidSpell(spell) || (spells & GetSpellBitmask(spell)) == 0)
 			continue;
 		const SpellType type = GetSBookTrans(spell, true);
-		const bool selected = spell == FocusedCtrSpell() && !IsInspectingPlayer();
+		const bool selected = spell == hoveredSpell && !IsInspectingPlayer();
 		if (selected)
 			DrawHalfTransparentRectTo(out, 20, y, 360, CtrSpellRowHeight, PAL16_RED + 7);
 		const Surface icon = SidePanelBuffer->subregion(0, 0, 40, 40);
@@ -365,11 +392,15 @@ void DrawSpellBook3DS(const Surface &out)
 		DrawHalfTransparentRectTo(out, button.position.x, button.position.y, button.size.width, button.size.height);
 		if (page == SpellbookTab)
 			DrawHalfTransparentRectTo(out, button.position.x, button.position.y, button.size.width, button.size.height, PAL16_RED + 10);
+		else if (page == hoveredTab)
+			DrawHalfTransparentRectTo(out, button.position.x, button.position.y, button.size.width, button.size.height, PAL16_BEIGE + 6);
 		{
-			DrawHorizontalLine(out, button.position, button.size.width, PAL16_BEIGE + 10);
-			DrawVerticalLine(out, button.position, button.size.height, PAL16_BEIGE + 10);
-			DrawHorizontalLine(out, button.position + Displacement { 0, button.size.height - 1 }, button.size.width, PAL16_BEIGE + 3);
-			DrawVerticalLine(out, button.position + Displacement { button.size.width - 1, 0 }, button.size.height, PAL16_BEIGE + 3);
+			const uint8_t topColor = page == hoveredTab ? PAL16_BEIGE + 3 : PAL16_BEIGE + 10;
+			const uint8_t bottomColor = page == hoveredTab ? PAL16_BEIGE + 3 : PAL16_BEIGE + 3;
+			DrawHorizontalLine(out, button.position, button.size.width, topColor);
+			DrawVerticalLine(out, button.position, button.size.height, topColor);
+			DrawHorizontalLine(out, button.position + Displacement { 0, button.size.height - 1 }, button.size.width, bottomColor);
+			DrawVerticalLine(out, button.position + Displacement { button.size.width - 1, 0 }, button.size.height, bottomColor);
 		}
 		DrawString(out, std::to_string(page + 1), button, { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | UiFlags::ColorWhite });
 	}
@@ -449,11 +480,20 @@ bool HandleCtrSpellBinding(ControllerButton button, bool modifierHeld)
 		if (button == ControllerButton_BUTTON_Y) return true;
 		if (button != ControllerButton_BUTTON_A)
 			return false;
-		bindingSpell = FocusedCtrSpell();
-		if (IsValidSpell(bindingSpell)) {
+		const Point topMouse = CtrScreenToTop(MousePosition);
+		const int tab = HoveredCtrSpellTab(topMouse);
+		if (tab >= 0) {
+			SpellbookTab = tab;
+			RedrawEverything();
+			return true;
+		}
+		const SpellID spell = HoveredCtrSpell(topMouse);
+		if (IsValidSpell(spell)) {
+			bindingSpell = spell;
 			bindingType = CtrSpellSource(bindingSpell);
 			bindingOpen = true;
 			SetCursorPos(CtrTopToScreen(CtrSpellBindingRect(0).Center()));
+			RedrawEverything();
 		}
 		return true;
 	}
@@ -618,6 +658,12 @@ void CheckSBook()
 		Player &player = *InspectPlayer;
 		const uint64_t spl = player._pMemSpells | player._pISpells | player._pAblSpells;
 		if (IsValidSpell(sn) && (spl & GetSpellBitmask(sn)) != 0) {
+#ifdef __3DS__
+			bindingSpell = sn;
+			bindingType = CtrSpellSource(sn);
+			bindingOpen = true;
+			SetCursorPos(CtrTopToScreen(CtrSpellBindingRect(0).Center()));
+#else
 			SpellType st = SpellType::Spell;
 			if ((player._pISpells & GetSpellBitmask(sn)) != 0) {
 				st = SpellType::Charges;
@@ -625,12 +671,6 @@ void CheckSBook()
 			if ((player._pAblSpells & GetSpellBitmask(sn)) != 0) {
 				st = SpellType::Skill;
 			}
-#ifdef __3DS__
-			bindingSpell = sn;
-			bindingType = st;
-			bindingOpen = true;
-			SetCursorPos(CtrTopToScreen(CtrSpellBindingRect(0).Center()));
-#else
 			player._pRSpell = sn;
 			player._pRSplType = st;
 #endif
@@ -646,6 +686,7 @@ void CheckSBook()
 	for (int page = 0; page < CtrSpellbookPageCount(); ++page) {
 		if (CompactTabRect(page).contains(mousePos)) {
 			SpellbookTab = page;
+			RedrawEverything();
 			break;
 		}
 	}

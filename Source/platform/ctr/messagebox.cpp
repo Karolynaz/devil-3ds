@@ -1,6 +1,8 @@
 #include <3ds.h>
 #include <SDL.h>
 
+#include "controls/game_controls.h"
+#include "platform/ctr/display.hpp"
 #include "utils/sdl2_to_1_2_backports.h"
 #include "utils/str_cat.hpp"
 
@@ -25,6 +27,10 @@ int SDL_ShowSimpleMessageBox(Uint32 flags,
 
 	if (init)
 		gfxExit();
+	else {
+		devilution::CTR_InvalidateFramePresenter();
+		devilution::Reset3DSInputAfterResume();
+	}
 
 	return 0;
 }

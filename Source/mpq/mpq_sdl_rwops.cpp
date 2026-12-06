@@ -2,6 +2,13 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <vector>
+
+#ifdef __3DS__
+#include <3ds.h>
+#else
+#include <mutex>
+#endif
 
 #include <mpqfs/mpqfs.h>
 
@@ -31,9 +38,70 @@ constexpr size_t MaxMpqPathSize = 256;
  * ----------------------------------------------------------------------- */
 
 struct MpqStreamCtx {
-	mpqfs_stream_t *stream;      /* Sector-based stream (owned)           */
-	mpqfs_archive_t *ownedClone; /* Non-null if we cloned for threadsafe  */
+	mpqfs_stream_t *stream;           /* Sector-based stream (owned)           */
+	const mpqfs_archive_t *source;    /* Parent archive key for clone pooling  */
+	mpqfs_archive_t *ownedClone;      /* Non-null if we cloned for threadsafe  */
 };
+
+struct PooledClone {
+	const mpqfs_archive_t *source;
+	mpqfs_archive_t *clone;
+};
+
+#ifdef __3DS__
+LightLock ClonePoolLock = 1;
+struct ClonePoolGuard {
+	ClonePoolGuard() { LightLock_Lock(&ClonePoolLock); }
+	~ClonePoolGuard() { LightLock_Unlock(&ClonePoolLock); }
+};
+#else
+std::mutex ClonePoolMutex;
+struct ClonePoolGuard {
+	std::lock_guard<std::mutex> lock { ClonePoolMutex };
+};
+#endif
+
+std::vector<PooledClone> ClonePool;
+
+mpqfs_archive_t *AcquirePooledClone(mpqfs_archive_t *archive)
+{
+	{
+		ClonePoolGuard guard;
+		for (auto it = ClonePool.begin(); it != ClonePool.end(); ++it) {
+			if (it->source == archive) {
+				mpqfs_archive_t *clone = it->clone;
+				*it = ClonePool.back();
+				ClonePool.pop_back();
+				return clone;
+			}
+		}
+	}
+	mpqfs_archive_t *clone = nullptr;
+	if (mpqfs_clone(archive, &clone) != MPQFS_OK)
+		return nullptr;
+	return clone;
+}
+
+void ReturnOrCloseClone(const mpqfs_archive_t *source, mpqfs_archive_t *clone)
+{
+	if (clone == nullptr)
+		return;
+	bool pooled = false;
+	{
+		ClonePoolGuard guard;
+		size_t countForSource = 0;
+		for (const PooledClone &entry : ClonePool) {
+			if (entry.source == source)
+				++countForSource;
+		}
+		if (countForSource < 2) {
+			ClonePool.push_back({ source, clone });
+			pooled = true;
+		}
+	}
+	if (!pooled)
+		mpqfs_close(clone);
+}
 
 static void DestroyCtx(MpqStreamCtx *ctx)
 {
@@ -41,7 +109,7 @@ static void DestroyCtx(MpqStreamCtx *ctx)
 		return;
 	mpqfs_stream_close(ctx->stream);
 	if (ctx->ownedClone != nullptr)
-		mpqfs_close(ctx->ownedClone);
+		ReturnOrCloseClone(ctx->source, ctx->ownedClone);
 	delete ctx;
 }
 
@@ -59,7 +127,8 @@ static MpqStreamCtx *CreateCtx(mpqfs_archive_t *archive,
 	mpqfs_archive_t *clone = nullptr;
 
 	if (threadsafe) {
-		if (mpqfs_clone(archive, &clone) != MPQFS_OK)
+		clone = AcquirePooledClone(archive);
+		if (clone == nullptr)
 			return nullptr;
 		target = clone;
 	}
@@ -77,15 +146,15 @@ static MpqStreamCtx *CreateCtx(mpqfs_archive_t *archive,
 
 	if (stream == nullptr) {
 		if (clone != nullptr)
-			mpqfs_close(clone);
+			ReturnOrCloseClone(archive, clone);
 		return nullptr;
 	}
 
-	auto *ctx = new (std::nothrow) MpqStreamCtx { stream, clone };
+	auto *ctx = new (std::nothrow) MpqStreamCtx { stream, archive, clone };
 	if (ctx == nullptr) {
 		mpqfs_stream_close(stream);
 		if (clone != nullptr)
-			mpqfs_close(clone);
+			ReturnOrCloseClone(archive, clone);
 		return nullptr;
 	}
 
@@ -315,6 +384,27 @@ SdlRwopsType *SDL_RWops_FromMpqFile(MpqArchive &archive,
 
 	return rwops;
 #endif
+}
+
+void ReleasePooledMpqClones(const mpqfs_archive_t *archive)
+{
+	if (archive == nullptr)
+		return;
+	std::vector<mpqfs_archive_t *> toClose;
+	{
+		ClonePoolGuard guard;
+		for (size_t i = 0; i < ClonePool.size();) {
+			if (ClonePool[i].source == archive) {
+				toClose.push_back(ClonePool[i].clone);
+				ClonePool[i] = ClonePool.back();
+				ClonePool.pop_back();
+			} else {
+				++i;
+			}
+		}
+	}
+	for (mpqfs_archive_t *clone : toClose)
+		mpqfs_close(clone);
 }
 
 } // namespace devilution

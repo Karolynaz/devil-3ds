@@ -237,10 +237,13 @@ void AddModsChangedHandler(tl::function_ref<void()> callback)
 	IsModChangeHandlers.push_back(callback);
 }
 
-void LuaReloadActiveMods()
+void LuaReloadActiveModsImpl(bool reloadDataTables)
 {
+	lua::ResetLuaEventListenersMask();
+
 	// Loaded without a sandbox.
 	CurrentLuaState->events = RunScript(/*env=*/std::nullopt, "devilutionx.events", /*optional=*/false);
+	CurrentLuaState->events["__onListenerCountChanged"] = &lua::SetLuaEventListenerCount;
 	CurrentLuaState->commonPackages["devilutionx.events"] = CurrentLuaState->events;
 
 	ClearTownerDialogOptions();
@@ -259,6 +262,9 @@ void LuaReloadActiveMods()
 	for (const tl::function_ref<void()> handler : IsModChangeHandlers) {
 		handler();
 	}
+
+	if (!reloadDataTables)
+		return;
 
 	// Reload sound effects in case a mod archive overrides effects.tsv
 	effects_cleanup_sfx();
@@ -280,7 +286,12 @@ void LuaReloadActiveMods()
 	lua::LoadModsComplete();
 }
 
-void LuaInitialize()
+void LuaReloadActiveMods()
+{
+	LuaReloadActiveModsImpl(true);
+}
+
+void LuaInitialize(bool reloadData)
 {
 	CurrentLuaState.emplace();
 	sol::state &lua = CurrentLuaState->sol;
@@ -326,7 +337,7 @@ void LuaInitialize()
 		mod->SetValueChangedCallback(LuaReloadActiveMods);
 	}
 
-	LuaReloadActiveMods();
+	LuaReloadActiveModsImpl(reloadData);
 }
 
 void LuaShutdown()
@@ -337,6 +348,7 @@ void LuaShutdown()
 	// Must clear before destroying the Lua state: registered callbacks
 	// capture sol::function handles that reference CurrentLuaState.
 	ClearTownerDialogOptions();
+	lua::ResetLuaEventListenersMask();
 	CurrentLuaState = std::nullopt;
 }
 

@@ -14,7 +14,11 @@ prefix=r'''
 #include <string_view>
 #include <utility>
 std::string_view _(const char *s) { return s; }
-namespace devilution { void CopyUtf8(char *p, std::string_view s, size_t n) { s=s.substr(0,n-1); std::memcpy(p,s.data(),s.size()); p[s.size()]=0; } }
+namespace devilution {
+void CopyUtf8(char *p, std::string_view s, size_t n) { s=s.substr(0,n-1); std::memcpy(p,s.data(),s.size()); p[s.size()]=0; }
+void CTR_InvalidateFramePresenter() {}
+void Reset3DSInputAfterResume() {}
+}
 enum { SWKBD_TYPE_WESTERN, SWKBD_ANYTHING, SWKBD_NOTEMPTY_NOTBLANK };
 enum SwkbdCallbackResult { SWKBD_CALLBACK_OK, SWKBD_CALLBACK_CONTINUE };
 enum SwkbdButton { SWKBD_BUTTON_CANCEL, SWKBD_BUTTON_CONFIRM };

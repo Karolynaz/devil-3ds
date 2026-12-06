@@ -60,17 +60,18 @@ Loadout GetPlayerStartingLoadoutForClass(int clazz) {
 bool IsValidSpell(SpellID spell) { return spell>SpellID::Null && spell<=SpellID::LAST; }
 uint64_t GetSpellBitmask(SpellID spell) { assert(IsValidSpell(spell)); return uint64_t(1)<<(int(spell)-1); }
 int SpellbookTab=0;
+bool gbIsHellfire=false;
 bool SpellbookFlag=true, inspecting=false, bindingOpen=false;
-SpellID bindingSpell=SpellID::Invalid, focused=SpellID::Invalid;
+SpellID bindingSpell=SpellID::Invalid;
 SpellType bindingType=SpellType::Invalid;
 bool IsInspectingPlayer() { return inspecting; }
-SpellID FocusedCtrSpell() { return focused; }
 void RedrawEverything() {}
 '''
 functions = '\n'.join(function(s) for s in [
     'const std::vector<SpellID> &KnownCtrSpells()',
     'SpellID GetSpellFromSpellPage(', 'int CtrSpellbookPageCount()',
-    'int CtrSpellbookRowCount()', 'SpellType CtrSpellSource(', 'void MoveCtrSpellBinding(',
+    'int CtrSpellbookRowCount()', 'SpellType CtrSpellSource(', 'Rectangle CompactTabRect(',
+    'int HoveredCtrSpellTab(', 'SpellID HoveredCtrSpell(', 'void MoveCtrSpellBinding(',
     'int CtrSpellBindingSlot(', 'std::string CtrSpellShortcutText(', 'bool HandleCtrSpellBinding('])
 save_source = (ROOT / 'Source/loadsave.cpp').read_text()
 start = save_source.index('void MigrateCtrSpellShortcuts(')
@@ -128,13 +129,28 @@ int main() {
     }
     assert(CtrSpellBindingHit({0,0})==-1);
     // Y is inert in the list; A opens binding without selecting primary.
+    SpellbookTab=0;
+    MousePosition={100,CtrSpellRowsY+12};
     bindingOpen=false;
     assert(HandleCtrSpellBinding(ControllerButton_BUTTON_Y,false)&&!bindingOpen);
+    // Page tabs flip pages when hovered and A is pressed, without opening binding.
+    player._pAblSpells=GetSpellBitmask(SpellID::ItemRepair);
+    player._pMemSpells=GetSpellBitmask(SpellID::Firebolt)|GetSpellBitmask(SpellID::HolyBolt)|GetSpellBitmask(SpellID::Inferno)|GetSpellBitmask(SpellID::TownPortal);
+    assert(CtrSpellbookPageCount()==2);
+    MousePosition=CompactTabRect(1).Center();
+    assert(HandleCtrSpellBinding(ControllerButton_BUTTON_A,false)&&!bindingOpen&&SpellbookTab==1);
+    MousePosition=CompactTabRect(0).Center();
+    assert(HandleCtrSpellBinding(ControllerButton_BUTTON_A,false)&&!bindingOpen&&SpellbookTab==0);
+    // Pressing A in empty space neither flips pages nor opens binding.
+    MousePosition={0,0};
+    assert(HandleCtrSpellBinding(ControllerButton_BUTTON_A,false)&&!bindingOpen&&SpellbookTab==0);
     // Cursor navigation visits every slot and A binds the focused target.
     const int route[]={0,1,2,3};
-    focused=SpellID::Fireball;
+    player._pAblSpells=0;
+    const SpellID focused=GetSpellFromSpellPage(0,0);
     for(int slot:route) {
-        HandleCtrSpellBinding(ControllerButton_BUTTON_A,false);
+        MousePosition={100,CtrSpellRowsY+12};
+        assert(HandleCtrSpellBinding(ControllerButton_BUTTON_A,false)&&bindingOpen);
         MousePosition=CtrSpellBindingRect(slot).Center();
         assert(HandleCtrSpellBinding(ControllerButton_BUTTON_A,false)&&!bindingOpen);
         assert(player._pSplHotKey[slot]==focused);
@@ -147,6 +163,7 @@ int main() {
     for(int slot:{2,1,0}) {
         MoveCtrSpellBinding({AxisDirectionX_LEFT,AxisDirectionY_NONE});assert(CtrSpellBindingHit(MousePosition)==slot);
     }
+    MousePosition={100,CtrSpellRowsY+12};
     HandleCtrSpellBinding(ControllerButton_BUTTON_A,false);
     MousePosition={0,0};
     HandleCtrSpellBinding(ControllerButton_BUTTON_A,false);assert(bindingOpen);
@@ -154,9 +171,9 @@ int main() {
     // Four independent shortcuts; holding L never changes another binding.
     const ControllerButton buttons[]={ControllerButton_BUTTON_X,ControllerButton_BUTTON_Y,
         ControllerButton_BUTTON_LEFTSHOULDER,ControllerButton_BUTTON_RIGHTSHOULDER};
-    focused=SpellID::Fireball;
     for(int slot=0;slot<CtrSpellShortcutCount;++slot) {
         bindingOpen=false;
+        MousePosition={100,CtrSpellRowsY+12};
         assert(HandleCtrSpellBinding(ControllerButton_BUTTON_A,false)&&bindingOpen);
         assert(CtrSpellBindingSlot(buttons[slot],false)==slot);
         assert(CtrSpellBindingSlot(buttons[slot],true)==slot);
@@ -164,7 +181,7 @@ int main() {
         assert(player._pSplHotKey[slot]==focused);
         assert(player._pSplTHotKey[slot]==SpellType::Spell);
     }
-    assert(player._pRSpell==SpellID::Fireball);
+    assert(player._pRSpell==focused);
     assert(CtrSpellShortcutText(focused,SpellType::Spell)=="(X) (Y) (L) (R)");
     assert(CtrSpellShortcutText(SpellID::Healing,SpellType::Spell).empty());
     assert(CtrSpellShortcutText(focused,SpellType::Charges).empty());
@@ -172,13 +189,19 @@ int main() {
     assert(CtrSpellShortcutText(SpellID::Healing,SpellType::Spell)=="(X)");
     assert(CtrSpellShortcutText(focused,SpellType::Spell)=="(Y) (L) (R)");
     player._pRSpell=focused;
+    MousePosition={100,CtrSpellRowsY+12};
     HandleCtrSpellBinding(ControllerButton_BUTTON_A,false);
     HandleCtrSpellBinding(ControllerButton_BUTTON_B,false);assert(!bindingOpen);
+    // Learned spells take priority over staff charges, then charges if not memorized, then skills.
     player._pISpells=GetSpellBitmask(focused);
+    assert(CtrSpellSource(focused)==SpellType::Spell);
+    player._pMemSpells&=~GetSpellBitmask(focused);
+    MousePosition={100,CtrSpellRowsY+12};
     HandleCtrSpellBinding(ControllerButton_BUTTON_A,false);
     HandleCtrSpellBinding(ControllerButton_BUTTON_RIGHTSHOULDER,false);
     assert(player._pSplTHotKey[3]==SpellType::Charges);
     player._pAblSpells=GetSpellBitmask(focused);
+    MousePosition={100,CtrSpellRowsY+12};
     HandleCtrSpellBinding(ControllerButton_BUTTON_A,false);
     HandleCtrSpellBinding(ControllerButton_BUTTON_RIGHTSHOULDER,false);
     assert(player._pSplTHotKey[3]==SpellType::Skill);

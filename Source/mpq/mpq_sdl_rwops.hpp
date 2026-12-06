@@ -20,4 +20,6 @@ SdlRwopsType *SDL_RWops_FromMpqFile(MpqArchive &archive,
     std::string_view filename,
     bool threadsafe);
 
+void ReleasePooledMpqClones(const mpqfs_archive_t *archive);
+
 } // namespace devilution

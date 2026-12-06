@@ -71,18 +71,22 @@ void PrintInfo(const Surface &out)
 
 	static std::string LastInfoText;
 	static uint32_t InfoScrollStartTime = 0;
+	static int CachedMaxLineWidth = -1;
+	static std::vector<std::string> CachedLines;
 
 	const uint32_t currentTicks = SDL_GetTicks();
-	if (InfoString.str() != LastInfoText) {
-		LastInfoText = std::string(InfoString.str());
+	const std::string_view infoView = InfoString.str();
+	if (infoView != LastInfoText || maxLineWidth != CachedMaxLineWidth) {
+		LastInfoText.assign(infoView);
+		CachedMaxLineWidth = maxLineWidth;
 		InfoScrollStartTime = currentTicks;
+		CachedLines.clear();
+		const std::string wrappedText = WordWrapString(infoView, maxLineWidth, GameFont12, 1);
+		for (auto lineView : SplitByChar(wrappedText, '\n')) {
+			CachedLines.emplace_back(lineView);
+		}
 	}
-
-	const std::string wrappedText = WordWrapString(InfoString.str(), maxLineWidth, GameFont12, 1);
-	std::vector<std::string> lines;
-	for (auto lineView : SplitByChar(wrappedText, '\n')) {
-		lines.emplace_back(lineView);
-	}
+	const auto &lines = CachedLines;
 	if (lines.empty())
 		return;
 

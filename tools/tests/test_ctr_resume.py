@@ -36,7 +36,7 @@ void Confirm3DSVisualStoreSale(bool yes){check(!yes);cancelSale++;}
 void PadmapperRelease(ControllerButton,bool invoke){check(!invoke);releaseCalls++;}
 void ResetMainPanelButtons(){panels++;}void RedrawEverything(){redraws++;}
 void LogInfo(const char*,unsigned){logs++;}
-bool nativePresenterSynchronized=true,worldFramePending=true;struct WorldFrame{const void*p=nullptr;}worldFrame{&player};
+bool nativePresenterSynchronized=true,stereo3DDisabled=true,screenFormatConfigured=true,worldFramePending=true,bottomFramePending=true,lastBottomFrameValid=true;int bottomDirtyBuffers=0;struct WorldFrame{const void*p=nullptr;}worldFrame{&player};struct BottomFrame{const void*p=nullptr;}bottomFrame{&player};
 '''+fn('Source/controls/game_controls.cpp','void Reset3DSInputAfterResume(')+fn('Source/platform/ctr/display.cpp','void CTR_InvalidateFramePresenter(')+fn('Source/controls/plrctrls.cpp','struct RightStickAccumulator {')+';\n}\n'+r'''
 using namespace devilution;
 std::atomic_bool ResumePending{false};std::atomic_uint ResumeCount{0};
@@ -48,14 +48,14 @@ int main(){
  aptHookFunc(APTHOOK_ONSLEEP,nullptr);check(releaseCalls==0);
  for(unsigned i=1;i<=1000;i++) {
   ButtonAHold.active=true;StashItemButton.active=true;HudTouchDown=true;
-  nativePresenterSynchronized=true;worldFramePending=true;worldFrame.p=&player;
+  nativePresenterSynchronized=true;stereo3DDisabled=true;screenFormatConfigured=true;bottomDirtyBuffers=0;worldFramePending=true;bottomFramePending=true;lastBottomFrameValid=true;worldFrame.p=&player;bottomFrame.p=&player;
   now=i*1000000u;
   aptHookFunc(APTHOOK_ONWAKEUP,nullptr);
   check(ButtonAHold.active&&HudTouchDown); // no game/audio work inside SDK hook
   ctr_process_resume();
   check(!ButtonAHold.active&&!StashItemButton.active&&StashItemButton.finished&&!HudTouchDown);
   check(ControllerActionHeld==GameActionType_NONE&&LastPlayerAction==PlayerActionType::None&&sgbMouseDown==CLICK_NONE);
-  check(!nativePresenterSynchronized&&!worldFramePending&&worldFrame.p==nullptr);
+  check(!nativePresenterSynchronized&&!stereo3DDisabled&&!screenFormatConfigured&&bottomDirtyBuffers==2&&!worldFramePending&&!bottomFramePending&&!lastBottomFrameValid&&worldFrame.p==nullptr&&bottomFrame.p==nullptr);
   check(leftStickX==0&&rightStickX==0&&leftStickXUnscaled==0&&rightStickXUnscaled==0);
   check(last_tick==static_cast<int>(now)&&player.stops==int(i)&&logs==int(i));
   const int calls=releaseCalls;ctr_process_resume();check(releaseCalls==calls);

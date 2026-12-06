@@ -43,6 +43,9 @@
 #include "utils/ui_fwd.h"
 #include "utils/utf8.hpp"
 #ifdef __3DS__
+#include <cstdio>
+#include <cstdlib>
+#include "platform/ctr/system.h"
 #include "platform/ctr/update.hpp"
 #endif
 
@@ -55,8 +58,22 @@ constexpr size_t IndexPadTimerText = 2;
 constexpr int ControlsCategoryIndex = 999;
 constexpr int UpdateCategoryIndex = 1000;
 std::string updateStatus;
+bool updateReadyToInstall = false;
+bool exitUpdateAfterCancel = false;
+std::string pendingUpdateVersion;
+std::string pendingUpdateUrl;
+uint64_t pendingUpdateSize = 0;
+bool pendingUpdateIsHomebrew = false;
 
 int gameplayGroup = 0;
+
+std::string FormatUpdateMegabytes(uint64_t bytes)
+{
+	char buf[32];
+	const double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
+	std::snprintf(buf, sizeof(buf), "%.1f", mb);
+	return std::string(buf);
+}
 
 #endif
 
@@ -96,6 +113,7 @@ enum class SpecialMenuEntry : int8_t {
 	BindPadButton = -4,
 	UnbindPadButton = -5,
 	ResetGameplay = -6,
+	InstallUpdate = -7,
 };
 
 ControllerButtonCombo padEntryCombo {};
@@ -364,10 +382,21 @@ void ItemSelected(size_t value)
 		case SpecialMenuEntry::BindPadButton:
 			StartPadEntryTimer();
 			break;
-		case SpecialMenuEntry::UnbindPadButton:
+		case SpecialMenuEntry::UnbindPadButton: {
 			auto *pOptionPad = static_cast<PadmapperOptions::Action *>(selectedOption);
 			pOptionPad->SetValue(ControllerButton_NONE);
 			vecDialogItems[IndexKeyOrPadInput]->m_text = selectedOption->GetValueDescription();
+			break;
+		}
+		case SpecialMenuEntry::InstallUpdate:
+#ifdef __3DS__
+			if (!CtrUpdateBusy() && updateReadyToInstall && !pendingUpdateUrl.empty()) {
+				updateReadyToInstall = false;
+				updateStatus = std::string(_("Downloading update..."));
+				CtrStartUpdateInstall(pendingUpdateVersion, pendingUpdateUrl, pendingUpdateSize);
+				endMenu = true;
+			}
+#endif
 			break;
 		}
 		return;
@@ -379,6 +408,12 @@ void ItemSelected(size_t value)
 		if (vecItemValue == UpdateCategoryIndex) {
 			endMenu = true;
 			shownMenu = ShownMenuType::Update;
+			updateReadyToInstall = false;
+			exitUpdateAfterCancel = false;
+			pendingUpdateVersion.clear();
+			pendingUpdateUrl.clear();
+			pendingUpdateSize = 0;
+			pendingUpdateIsHomebrew = false;
 			updateStatus = std::string(_("Checking for updates..."));
 			if (!CtrUpdateBusy()) CtrCheckForUpdates();
 			return;
@@ -469,6 +504,20 @@ void ItemSelected(size_t value)
 
 void EscPressed()
 {
+#ifdef __3DS__
+	if (shownMenu == ShownMenuType::Update) {
+		const auto prog = CtrGetUpdateProgress();
+		if (prog.installing)
+			return;
+		if (CtrUpdateBusy()) {
+			if (!prog.downloading)
+				exitUpdateAfterCancel = true;
+			CtrCancelUpdate();
+			updateStatus = std::string(_("Cancelling update..."));
+			return;
+		}
+	}
+#endif
 	GoBackOneMenuLevel();
 }
 
@@ -615,6 +664,12 @@ void UiSettingsMenu()
 			break;
 		case ShownMenuType::Update:
 			vecDialog.push_back(std::make_unique<UiArtText>(CtrProjectUrl.data(), MakeSdlRect(12, 465, 616, 14), UiFlags::FontSize12 | UiFlags::ColorUiSilver | UiFlags::AlignCenter, 0));
+			if (updateReadyToInstall) {
+				vecDialogItems.push_back(std::make_unique<UiListItem>(
+				    pendingUpdateIsHomebrew ? _("Download & Update (.3dsx)") : _("Download & Install Update"),
+				    static_cast<int>(SpecialMenuEntry::InstallUpdate),
+				    UiFlags::ColorUiGold));
+			}
 			break;
 		case ShownMenuType::Controls: {
 			vecDialogItems.push_back(std::make_unique<UiListItem>(_("Player Controls"), static_cast<int>(SpecialMenuEntry::None), UiFlags::ColorUiGold | UiFlags::ElementDisabled));
@@ -792,14 +847,17 @@ void UiSettingsMenu()
 #ifdef __3DS__
 		const bool isControlsMenu = (shownMenu == ShownMenuType::Controls);
 		const bool isSettingsMenu = (shownMenu == ShownMenuType::Settings);
-		const int ListItemHeight = isControlsMenu ? 19 : (isSettingsMenu ? 32 : 27);
+		const bool isUpdateInstallMenu = (shownMenu == ShownMenuType::Update && updateReadyToInstall);
+		const int ListItemHeight = isControlsMenu ? 19 : (isSettingsMenu ? 32 : (isUpdateInstallMenu ? 34 : 27));
 		const int maxListHeight = isControlsMenu ? 171 : 135;
-		rectList = { { uiRectangle.position.x + 24, isControlsMenu ? 292 : 283 },
-			Size { uiRectangle.size.width - 48, std::min<int>(static_cast<int>(vecDialogItems.size()) * ListItemHeight, maxListHeight) } };
+		rectList = isUpdateInstallMenu
+		    ? Rectangle { { 24, 418 }, { 592, 34 } }
+		    : Rectangle { { uiRectangle.position.x + 24, isControlsMenu ? 292 : 283 },
+		          Size { uiRectangle.size.width - 48, std::min<int>(static_cast<int>(vecDialogItems.size()) * ListItemHeight, maxListHeight) } };
 		rectDescription = { { uiRectangle.position.x + 24, 423 },
 			Size { uiRectangle.size.width - 48, 53 } };
 		if (shownMenu == ShownMenuType::Update)
-			rectDescription = { { 24, 332 }, { 592, 125 } };
+			rectDescription = { { 24, 286 }, { 592, isUpdateInstallMenu ? 126 : 168 } };
 		const UiFlags listFontFlags = isControlsMenu ? (UiFlags::FontSize12 | UiFlags::AlignCenter) : (UiFlags::FontSize24 | UiFlags::AlignCenter);
 #else
 		constexpr int ListItemHeight = 26;
@@ -817,13 +875,13 @@ void UiSettingsMenu()
 		vecDialog.push_back(std::make_unique<UiArtText>(optionDescription, MakeSdlRect(rectDescription),
 		    UiFlags::FontSize12 | UiFlags::ColorUiSilver | UiFlags::AlignCenter, 1, descriptionLineHeight));
 #ifdef __3DS__
-		if (shownMenu != ShownMenuType::Update)
+		if (shownMenu != ShownMenuType::Update || updateReadyToInstall)
 #endif
 		vecDialog.push_back(std::make_unique<UiList>(vecDialogItems, rectList.size.height / ListItemHeight,
 		    rectList.position.x, rectList.position.y, rectList.size.width, ListItemHeight, listFontFlags));
 
 #ifdef __3DS__
-		if (shownMenu == ShownMenuType::Update)
+		if (shownMenu == ShownMenuType::Update && !updateReadyToInstall)
 			UiInitList(nullptr, nullptr, EscPressed, vecDialog, false);
 		else
 #endif
@@ -833,15 +891,92 @@ void UiSettingsMenu()
 #ifdef __3DS__
 			if (shownMenu == ShownMenuType::Update) {
 				if (auto result = CtrPollUpdate()) {
-					switch (result->state) {
-					case CtrUpdateState::Available: updateStatus = std::string(_("A newer release is available.")); break;
-					case CtrUpdateState::Current: updateStatus = std::string(_("No newer release. This build is up to date.")); break;
-					case CtrUpdateState::Different: updateStatus = std::string(_("Different release branch. Check GitHub for details.")); break;
-					case CtrUpdateState::Error: updateStatus = std::string(_("Update check failed.")) + "\n" + std::string(_(result->detail)); break;
+					if (exitUpdateAfterCancel) {
+						exitUpdateAfterCancel = false;
+						GoBackOneMenuLevel();
+						break;
 					}
-					if (!result->version.empty()) updateStatus += "\n" + std::string(_("Latest release: ")) + result->version;
+					switch (result->state) {
+					case CtrUpdateState::Available:
+						updateStatus = std::string(_("A newer release is available."));
+						if (!result->assetUrl.empty() && result->assetSize > 0) {
+							pendingUpdateVersion = result->version;
+							pendingUpdateUrl = result->assetUrl;
+							pendingUpdateSize = result->assetSize;
+							pendingUpdateIsHomebrew = result->isHomebrew;
+							updateReadyToInstall = true;
+							endMenu = true;
+						}
+						break;
+					case CtrUpdateState::Current:
+						updateReadyToInstall = false;
+						updateStatus = std::string(_("No newer release. This build is up to date."));
+						break;
+					case CtrUpdateState::Different:
+						updateReadyToInstall = false;
+						updateStatus = std::string(_("Different release branch. Check GitHub for details."));
+						break;
+					case CtrUpdateState::Error:
+						updateReadyToInstall = !pendingUpdateUrl.empty();
+						updateStatus = std::string(_("Update failed.")) + "\n" + std::string(_(result->detail));
+						if (updateReadyToInstall)
+							endMenu = true;
+						break;
+					case CtrUpdateState::Cancelled:
+						updateReadyToInstall = !pendingUpdateUrl.empty();
+						updateStatus = std::string(_("Update cancelled."));
+						if (updateReadyToInstall)
+							endMenu = true;
+						break;
+					case CtrUpdateState::DownloadedForFbi:
+						updateReadyToInstall = false;
+						updateStatus = std::string(_("CIA saved to sdmc:/cias/devil-3ds.cia\nInstall it using FBI."));
+						if (!result->detail.empty())
+							updateStatus += "\n(" + result->detail + ")";
+						break;
+					case CtrUpdateState::Installed: {
+						updateReadyToInstall = false;
+						const std::string doneMsg = result->canAutoRelaunch
+						    ? std::string(_("Update installed! Restarting..."))
+						    : std::string(_("Update installed! Exiting to restart..."));
+						const std::string fullMsg = std::string(_("Version: ")) + std::string(CtrPortVersion()) + " (" + std::string(CtrBuildCommit().substr(0, 7)) + ")" + "\n\n" + doneMsg;
+						CopyUtf8(optionDescription, WordWrapString(fullMsg, rectDescription.size.width, GameFont12, 1, true), sizeof(optionDescription));
+						UiClearScreen();
+						UiPollAndRender(eventHandler);
+						SDL_Delay(1200);
+						CleanUpSettingsUI();
+						SaveOptions();
+						ctr_sys_shutdown();
+						if (result->canAutoRelaunch)
+							CtrRelaunchSelf();
+						std::exit(0);
+					} break;
+					}
+					if (!result->version.empty() && result->state != CtrUpdateState::DownloadedForFbi && result->state != CtrUpdateState::Cancelled)
+						updateStatus += "\n" + std::string(_("Latest release: ")) + result->version;
 				}
-				const std::string status = std::string(_("Version: ")) + std::string(CtrPortVersion()) + " (" + std::string(CtrBuildCommit().substr(0, 7)) + ")" + "\n\n" + (updateStatus.empty() ? std::string(_("Checking for updates...")) : updateStatus);
+				std::string bodyText = updateStatus;
+				if (CtrUpdateBusy()) {
+					const auto prog = CtrGetUpdateProgress();
+					if (prog.downloading) {
+						bodyText = std::string(_("Downloading ")) + (pendingUpdateVersion.empty() ? std::string() : pendingUpdateVersion) + "...";
+						if (prog.totalBytes > 0) {
+							const uint64_t pct = std::min<uint64_t>(100, (prog.doneBytes * 100) / prog.totalBytes);
+							bodyText += "\n" + FormatUpdateMegabytes(prog.doneBytes) + " / " + FormatUpdateMegabytes(prog.totalBytes) + " MB (" + std::to_string(pct) + "%)";
+						} else if (prog.doneBytes > 0) {
+							bodyText += "\n" + FormatUpdateMegabytes(prog.doneBytes) + " MB";
+						}
+						bodyText += "\n" + std::string(_("Press (B) to cancel"));
+					} else if (prog.installing) {
+						bodyText = std::string(_("Installing update..."));
+						if (!pendingUpdateIsHomebrew && prog.totalBytes > 0) {
+							const uint64_t pct = std::min<uint64_t>(100, (prog.doneBytes * 100) / prog.totalBytes);
+							bodyText += "\n" + FormatUpdateMegabytes(prog.doneBytes) + " / " + FormatUpdateMegabytes(prog.totalBytes) + " MB (" + std::to_string(pct) + "%)";
+						}
+						bodyText += "\n" + std::string(_("Do not power off."));
+					}
+				}
+				const std::string status = std::string(_("Version: ")) + std::string(CtrPortVersion()) + " (" + std::string(CtrBuildCommit().substr(0, 7)) + ")" + "\n\n" + (bodyText.empty() ? std::string(_("Checking for updates...")) : bodyText);
 				CopyUtf8(optionDescription, WordWrapString(status, rectDescription.size.width, GameFont12, 1, true), sizeof(optionDescription));
 			}
 #endif

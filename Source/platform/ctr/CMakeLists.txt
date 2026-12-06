@@ -15,6 +15,7 @@ add_devilutionx_object_library(libdevilutionx_ctr
   asio/sys/socket.c
   asio/sys/uio.c
 )
+set_source_files_properties(display.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 
 if(NOT NONET)
   if(NOT DISABLE_ZERO_TIER)

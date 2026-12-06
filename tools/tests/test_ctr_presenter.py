@@ -27,6 +27,8 @@ bool gspHasGpuRight();
 void gfxSet3D(bool);
 u8 *gfxGetFramebuffer(gfxScreen_t, gfx3dSide_t, u16 *, u16 *);
 GSPGPU_FramebufferFormat gfxGetScreenFormat(gfxScreen_t);
+void gfxSetScreenFormat(gfxScreen_t, GSPGPU_FramebufferFormat);
+void GSPGPU_FlushDataCache(const void *, u32);
 void gfxFlushBuffers();
 void gspWaitForVBlank();
 void gfxScreenSwapBuffers(gfxScreen_t, bool);
@@ -61,6 +63,8 @@ u8 *gfxGetFramebuffer(gfxScreen_t s, gfx3dSide_t eye, u16 *w, u16 *h) {
     return s==GFX_BOTTOM ? bottom.data() : eye==GFX_RIGHT?right.data():left.data();
 }
 GSPGPU_FramebufferFormat gfxGetScreenFormat(gfxScreen_t) { return format; }
+void gfxSetScreenFormat(gfxScreen_t, GSPGPU_FramebufferFormat) {}
+void GSPGPU_FlushDataCache(const void *, u32) {}
 void gfxFlushBuffers() {}
 void gspWaitForVBlank() { ++vblanks; }
 void gfxScreenSwapBuffers(gfxScreen_t, bool is3D) { if(is3D) std::abort(); ++swaps; }
@@ -139,6 +143,27 @@ int main() {
             check(value==((150>>3)<<11 | (150>>2)<<5 | (150>>3)));
         }
     }
+    // Native bottom frame bypasses 640->320 downscale and repeats cleanly.
+    std::vector<uint8_t> botNative(320*240, 120);
+    CTR_SetWorldFrame({scene.data(),worldPitch,nullptr,0});
+    CTR_SetBottomFrame({botNative.data(),320,true});
+    format=GSP_RGB565_OES;
+    check(CTR_PresentFrame(&surface));
+    {
+        uint16_t val; std::memcpy(&val,bottom.data()+pixel(10,10,2),2);
+        check(val==((120>>3)<<11 | (120>>2)<<5 | (120>>3)));
+    }
+    botNative[10*320+10]=40;
+    CTR_SetWorldFrame({scene.data(),worldPitch,nullptr,0});
+    CTR_RepeatBottomFrame();
+    const int beforeSecondBufSwaps=swaps;
+    check(CTR_PresentFrame(&surface));
+    check(swaps==beforeSecondBufSwaps+2); // Updates second double-buffer once.
+    CTR_SetWorldFrame({scene.data(),worldPitch,nullptr,0});
+    CTR_RepeatBottomFrame();
+    const int beforeRepeatSwaps=swaps;
+    check(CTR_PresentFrame(&surface));
+    check(swaps==beforeRepeatSwaps+1); // Bottom framebuffer now clean, only top swapped.
 }
 '''
 with tempfile.TemporaryDirectory() as tmp:

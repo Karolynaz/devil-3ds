@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -9,6 +10,9 @@ struct Player;
 struct Monster;
 
 namespace lua {
+
+void ResetLuaEventListenersMask();
+void SetLuaEventListenerCount(std::string_view name, size_t count);
 
 void MonsterDataLoaded();
 void UniqueMonsterDataLoaded();

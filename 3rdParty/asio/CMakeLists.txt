@@ -9,6 +9,9 @@ FetchContent_MakeAvailable_ExcludeFromAll(asio)
 
 add_library(asio STATIC ${CMAKE_CURRENT_LIST_DIR}/asio_handle_exception.cpp)
 target_compile_definitions(asio PUBLIC ASIO_NO_EXCEPTIONS)
+if(DEVILUTIONX_DISABLE_RTTI)
+  target_compile_definitions(asio PUBLIC ASIO_NO_TYPEID)
+endif()
 target_include_directories(asio PUBLIC ${asio_SOURCE_DIR}/asio/include ${CMAKE_CURRENT_LIST_DIR})
 
 if(NINTENDO_3DS OR NINTENDO_SWITCH)

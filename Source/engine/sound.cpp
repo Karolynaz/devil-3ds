@@ -66,6 +66,16 @@ std::string GetMp3Path(const char *path)
 
 std::expected<void, std::string> LoadAudioFile(const char *path, bool stream, SoundSample &result)
 {
+#ifdef __3DS__
+	bool isMp3 = false;
+	std::string foundPath = path;
+	AssetRef ref = FindAsset(path);
+	if (!ref.ok()) {
+		foundPath = GetMp3Path(path);
+		ref = FindAsset(foundPath.c_str());
+		isMp3 = true;
+	}
+#else
 	bool isMp3 = true;
 	std::string foundPath = GetMp3Path(path);
 	AssetRef ref = FindAsset(foundPath.c_str());
@@ -74,6 +84,7 @@ std::expected<void, std::string> LoadAudioFile(const char *path, bool stream, So
 		foundPath = path;
 		isMp3 = false;
 	}
+#endif
 	if (!ref.ok()) {
 		return std::unexpected(StrCat("Audio file not found\n", path, "\n", SDL_GetError(), "\n" __FILE__ ":", __LINE__));
 	}

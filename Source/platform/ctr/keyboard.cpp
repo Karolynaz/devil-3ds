@@ -6,6 +6,8 @@
 #include <string>
 
 #include "platform/ctr/keyboard.h"
+#include "controls/game_controls.h"
+#include "platform/ctr/display.hpp"
 #include "utils/utf8.hpp"
 #include "utils/format.hpp"
 #include "utils/language.h"
@@ -72,12 +74,14 @@ void ctr_vkbdFlush()
 		swkbdSetInitialText(&swkbd, initialText.c_str());
 
 		// swkbdSetHintText copies from the c-string immediately so we can use the output buffer to save a malloc
-		char mybuf[MAX_TEXT_LENGTH + 1];
+		char mybuf[MAX_TEXT_LENGTH * 3 + 1];
 		devilution::CopyUtf8(mybuf, event.hintText, sizeof(mybuf));
 		swkbdSetHintText(&swkbd, mybuf);
 
 		memset(mybuf, 0, sizeof(mybuf));
 		SwkbdButton button = swkbdInputText(&swkbd, mybuf, sizeof(mybuf));
+		devilution::CTR_InvalidateFramePresenter();
+		devilution::Reset3DSInputAfterResume();
 
 		if (button == SWKBD_BUTTON_CONFIRM) {
 			event.textInputFn(mybuf);
@@ -113,7 +117,10 @@ std::optional<int> ctr_vkbdNumberInput(std::string_view hint, int maximum)
 		return SWKBD_CALLBACK_OK;
 	}, &validation);
 	char buffer[11] {};
-	if (swkbdInputText(&keyboard, buffer, sizeof(buffer)) != SWKBD_BUTTON_CONFIRM)
+	const SwkbdButton button = swkbdInputText(&keyboard, buffer, sizeof(buffer));
+	devilution::CTR_InvalidateFramePresenter();
+	devilution::Reset3DSInputAfterResume();
+	if (button != SWKBD_BUTTON_CONFIRM)
 		return std::nullopt;
 	int value = 0;
 	const auto result = std::from_chars(buffer, buffer + std::strlen(buffer), value);
@@ -127,11 +134,24 @@ void ctr_vkbdChat(int maxBytes, void *context,
 {
 	// The system applet owns GSP while open. Refresh between sends, then reopen
 	// with an empty input field; only Cancel ends this conversation session.
-	std::string buffer(maxBytes, '\0');
+	std::string buffer(static_cast<size_t>(std::max(maxBytes, 1)) * 3 + 1, '\0');
+	const std::string tooLong { _("Text is too long.") };
+	struct Limit {
+		size_t bytes;
+		const char *message;
+	} limit { static_cast<size_t>(std::max(maxBytes, 1)), tooLong.c_str() };
 	while (refresh(context)) {
 		SwkbdState keyboard;
 		swkbdInit(&keyboard, SWKBD_TYPE_WESTERN, 2, maxBytes - 1);
 		swkbdSetValidation(&keyboard, SWKBD_NOTEMPTY_NOTBLANK, 0, 0);
+		swkbdSetFilterCallback(&keyboard, [](void *user, const char **message, const char *, size_t length) {
+			const auto &limit = *static_cast<const Limit *>(user);
+			if (length >= limit.bytes) {
+				*message = limit.message;
+				return SWKBD_CALLBACK_CONTINUE;
+			}
+			return SWKBD_CALLBACK_OK;
+		}, &limit);
 		const std::string hint { _("Talk") };
 		const std::string cancel { _("Cancel") };
 		const std::string submit { _("Send") };
@@ -139,7 +159,9 @@ void ctr_vkbdChat(int maxBytes, void *context,
 		swkbdSetButton(&keyboard, SWKBD_BUTTON_LEFT, cancel.c_str(), false);
 		swkbdSetButton(&keyboard, SWKBD_BUTTON_RIGHT, submit.c_str(), true);
 		std::fill(buffer.begin(), buffer.end(), '\0');
-		if (swkbdInputText(&keyboard, buffer.data(), buffer.size()) != SWKBD_BUTTON_CONFIRM)
+		const SwkbdButton button = swkbdInputText(&keyboard, buffer.data(), buffer.size());
+		devilution::CTR_InvalidateFramePresenter();
+		if (button != SWKBD_BUTTON_CONFIRM)
 			break;
 		send(context, std::string_view(buffer.c_str()));
 	}

@@ -46,11 +46,15 @@ static void releaseConnectionServices()
 	acInitialized = false;
 }
 
-static bool waitForWifi()
+static bool waitForWifi(bool (*shouldAbort)())
 {
 	constexpr s64 sleepNano = 100 * 1000 * 1000;
 	constexpr int loopCount = 5 * 1000 / 100;
 	for (int i = 0; i < loopCount; ++i) {
+		if (shouldAbort != nullptr && shouldAbort()) {
+			networkError = "Cancelled.";
+			return false;
+		}
 		u32 wifi = 0;
 		const Result result = ACU_GetWifiStatus(&wifi);
 		if (R_FAILED(result)) return serviceFailed("ac:u Wi-Fi status", result);
@@ -59,6 +63,12 @@ static bool waitForWifi()
 	}
 	networkError = "No Wi-Fi connection. Connect in System Settings.";
 	return false;
+}
+
+bool n3ds_socIsInitialized()
+{
+	SocketGuard guard;
+	return initialized;
 }
 
 void n3ds_socExit()
@@ -72,7 +82,7 @@ void n3ds_socExit()
 	releaseConnectionServices();
 }
 
-bool n3ds_socInit()
+bool n3ds_socInit(bool (*shouldAbort)())
 {
 	SocketGuard guard;
 	networkError.clear();
@@ -101,7 +111,7 @@ bool n3ds_socInit()
 	}
 	// Recheck Wi-Fi on retries too: an existing SOC buffer is not proof that
 	// the console stayed connected after HOME, sleep or a lost access point.
-	if (!waitForWifi()) {
+	if (!waitForWifi(shouldAbort)) {
 		if (!initialized) releaseConnectionServices();
 		return false;
 	}

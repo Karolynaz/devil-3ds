@@ -8,7 +8,8 @@ Nintendo 3DS already had a Diablo port, but its desktop-style interface made it 
 
 - **Redesigned lower-screen UI:** the belt, health, mana, experience and item information share a dedicated 320 × 240 display, with touch support and animated health/mana bars.
 - **Panels drawn for the upper screen:** inventory, stash, character, quest and spell screens have redesigned backgrounds and layouts for 400 × 240, with readable text and appropriately sized items.
-- **Reviewed and optimized code:** screen copying and scaling do less repeated work; controls, spell selection and interaction targeting have been revised. This version runs in 2D.
+- **Reviewed and optimized code (3.31):** native RGB565 tiled screen presentation, cached lower-screen HUD and opaque panel rendering, faster audio, MPQ pooling, pathfinding, and Lua/SD handling. Controls, spell selection and interaction targeting have been revised. This version runs in 2D.
+- **In-console updates:** *Settings → Update* checks GitHub for new releases and can download and install updates directly on the 3DS (self-updating `.cia` with automatic FBI fallback in `/cias/devil-3ds.cia`, or replacing `.3dsx` in place).
 
 P. S. This is not „hey chatgpt. make me diablo 3ds. no mistakes“ release. Spend a lot of hours not only with code, but also doing UI screens in Figma, etc. So if you play Diablo 2 and like this port - you can send me some Jah ( https://forums.d2jsp.org/user.php?i=1483218 );)
 
@@ -22,7 +23,7 @@ You need a Nintendo 3DS set up to run homebrew and your own Diablo game data. Th
 2. Install the CIA with FBI, or put `devil-3ds.3dsx` in `/3ds/devil3ds/` for the Homebrew Launcher. Devil-3Ds uses its own CIA Title ID and installs alongside DevilutionX.
 3. Create `/3ds/devil3ds/` on the SD card and copy `DIABDAT.MPQ` from your Diablo installation into it. For the shareware edition, use `spawn.mpq` instead.
 4. For **Hellfire**, keep `DIABDAT.MPQ` and also copy `hellfire.mpq`, `hfmonk.mpq`, `hfmusic.mpq` and `hfvoice.mpq` into the same folder.
-5. Launch **Devil-3Ds**. When updating, install the new CIA or replace the 3DSX; keep your data folder and saves.
+5. Launch **Devil-3Ds**. From **3.31** onward, you can check and install new versions directly from **Settings → Update** (`.cia` installs in place and restarts, falling back to `sdmc:/cias/devil-3ds.cia` for FBI if needed; `.3dsx` replaces itself on SD), or update manually by replacing the CIA/3DSX while keeping your data folder and saves.
 
 **Version note:** the separate CIA identity and new default directory apply from **3.27**. Earlier builds use `/3ds/devilutionx/` and share the old CIA identity.
 
@@ -64,7 +65,7 @@ Both download formats include the custom interface assets and Lithuanian transla
 | Change stash page | L / R while the stash is open |
 | Open the stash gold withdrawal prompt | SELECT while the stash is open |
 
-Panels cycle in this order: **Quests → Character → Inventory → Spell Book**, wrapping at either end. In **Spells & Skills**, press (A) to open the shortcut assignment screen. Assign (X), (Y), (L), or (R) directly, or select a slot with the cursor and press (A). Tap a lower-screen spell icon to cast it. Hold a belt potion or scroll to use it; drag between belt slots to move or swap items. The lower screen displays information about the highlighted enemy, NPC or item. The title-screen settings also include a **Controls** reference.
+Panels cycle in this order: **Quests → Character → Inventory → Spell Book**, wrapping at either end. In **Spells & Skills**, press **(A)** on page tabs (`1`, `2`, …) to switch pages, or press **(A)** on a spell to open the shortcut assignment screen. Assign (X), (Y), (L), or (R) directly, or select a slot with the cursor and press (A). Tap a lower-screen spell icon to cast it. Hold a belt potion or scroll to use it; drag between belt slots to move or swap items. The lower screen displays information about the highlighted enemy, NPC or item. The title-screen settings also include a **Controls** reference.
 
 ## Credits
 

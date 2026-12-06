@@ -90,6 +90,10 @@ bool ContainsLogicAssets(const std::string &p,const std::string &,unsigned){
         if(f.path().extension()==".tsv" || f.path().extension()==".lua")return true;
     return false;
 }
+std::vector<std::string> PrefOverrideTopEntries;
+bool PrefOverrideScanned = false;
+void ScanPrefOverrideEntries() { PrefOverrideTopEntries.clear(); PrefOverrideScanned = false; }
+bool PrefMayContainOverride(std::string_view) { return true; }
 """
 TEST=r"""
 void write(std::string path,std::string_view content) {

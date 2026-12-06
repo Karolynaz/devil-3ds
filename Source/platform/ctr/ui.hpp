@@ -27,6 +27,8 @@ inline void DrawCtrPanelFrame(const Surface &out)
 }
 
 void DrawCtrBottomBackground(const Surface &out);
+void DrawCtrBottomBackgroundOpaque(const Surface &out);
+void DrawCtrBottomBackgroundSubrect(const Surface &out, Rectangle rect);
 void DrawCtrBottomHud(const Surface &out);
 void PrepareCtrHudOverlay(int experiencePixels, bool visible, bool dimmed);
 

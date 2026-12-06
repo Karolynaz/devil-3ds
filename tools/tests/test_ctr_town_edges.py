@@ -95,6 +95,7 @@ DISPLAY_STUB = r'''#pragma once
 namespace devilution {
 struct CtrWorldFrame { const unsigned char *pixels; int pitch; const unsigned char *right; int rightPitch; };
 void CTR_SetWorldFrame(const CtrWorldFrame &);
+void CTR_RepeatBottomFrame();
 }
 '''
 SURFACE_TEST = r'''
@@ -106,6 +107,7 @@ SURFACE_TEST = r'''
 using namespace devilution;
 CtrWorldFrame frame{};
 void devilution::CTR_SetWorldFrame(const CtrWorldFrame &f){frame=f;}
+void devilution::CTR_RepeatBottomFrame(){}
 void check(bool ok){if(!ok){std::fprintf(stderr,"world buffer regression\n");std::abort();}}
 int main(){
     Surface ui(640,480);

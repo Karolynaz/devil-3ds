@@ -67,6 +67,15 @@ std::string format(std::string_view fmt, Args &&...args)
 
 } // namespace detail
 
+inline bool IsLogLevel(LogCategory category, SDL_LogPriority priority)
+{
+#ifdef USE_SDL3
+	return SDL_GetLogPriority(static_cast<int>(category)) <= priority;
+#else
+	return SDL_LogGetPriority(static_cast<int>(category)) <= priority;
+#endif
+}
+
 inline void Log(std::string_view str)
 {
 	SDL_Log("%.*s", static_cast<int>(str.size()), str.data());
@@ -75,6 +84,7 @@ inline void Log(std::string_view str)
 template <typename... Args>
 void Log(std::string_view fmt, Args &&...args)
 {
+	if (!IsLogLevel(defaultCategory, SDL_LOG_PRIORITY_INFO)) return;
 	auto str = detail::format(fmt, std::forward<Args>(args)...);
 	SDL_Log("%s", str.c_str());
 }
@@ -82,15 +92,6 @@ void Log(std::string_view fmt, Args &&...args)
 inline void LogVerbose(LogCategory category, std::string_view str)
 {
 	SDL_LogVerbose(static_cast<int>(category), "%.*s", static_cast<int>(str.size()), str.data());
-}
-
-inline bool IsLogLevel(LogCategory category, SDL_LogPriority priority)
-{
-#ifdef USE_SDL3
-	return SDL_GetLogPriority(static_cast<int>(category)) <= priority;
-#else
-	return SDL_LogGetPriority(static_cast<int>(category)) <= priority;
-#endif
 }
 
 template <typename... Args>
@@ -134,6 +135,7 @@ inline void LogInfo(LogCategory category, std::string_view str)
 template <typename... Args>
 void LogInfo(LogCategory category, std::string_view fmt, Args &&...args)
 {
+	if (!IsLogLevel(category, SDL_LOG_PRIORITY_INFO)) return;
 	auto str = detail::format(fmt, std::forward<Args>(args)...);
 	SDL_LogInfo(static_cast<int>(category), "%s", str.c_str());
 }
@@ -152,6 +154,7 @@ inline void LogWarn(LogCategory category, std::string_view str)
 template <typename... Args>
 void LogWarn(LogCategory category, std::string_view fmt, Args &&...args)
 {
+	if (!IsLogLevel(category, SDL_LOG_PRIORITY_WARN)) return;
 	auto str = detail::format(fmt, std::forward<Args>(args)...);
 	SDL_LogWarn(static_cast<int>(category), "%s", str.c_str());
 }
@@ -170,6 +173,7 @@ inline void LogError(LogCategory category, std::string_view str)
 template <typename... Args>
 void LogError(LogCategory category, std::string_view fmt, Args &&...args)
 {
+	if (!IsLogLevel(category, SDL_LOG_PRIORITY_ERROR)) return;
 	auto str = detail::format(fmt, std::forward<Args>(args)...);
 	SDL_LogError(static_cast<int>(category), "%s", str.c_str());
 }
@@ -188,6 +192,7 @@ inline void LogCritical(LogCategory category, std::string_view str)
 template <typename... Args>
 void LogCritical(LogCategory category, std::string_view fmt, Args &&...args)
 {
+	if (!IsLogLevel(category, SDL_LOG_PRIORITY_CRITICAL)) return;
 	auto str = detail::format(fmt, std::forward<Args>(args)...);
 	SDL_LogCritical(static_cast<int>(category), "%s", str.c_str());
 }

@@ -179,6 +179,40 @@ elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
   set_source_files_properties(${_optimize_in_debug_srcs} PROPERTIES COMPILE_OPTIONS "-O2")
 endif()
 
+if(NINTENDO_3DS)
+  set(_ctr_size_opt_srcs
+    lua/autocomplete.cpp
+    lua/lua_event.cpp
+    lua/lua_global.cpp
+    lua/modules/audio.cpp
+    lua/modules/hellfire.cpp
+    lua/modules/dev.cpp
+    lua/modules/dev/display.cpp
+    lua/modules/dev/items.cpp
+    lua/modules/dev/level.cpp
+    lua/modules/dev/level/map.cpp
+    lua/modules/dev/level/warp.cpp
+    lua/modules/dev/monsters.cpp
+    lua/modules/dev/player.cpp
+    lua/modules/dev/player/gold.cpp
+    lua/modules/dev/player/spells.cpp
+    lua/modules/dev/player/stats.cpp
+    lua/modules/dev/quests.cpp
+    lua/modules/dev/search.cpp
+    lua/modules/dev/towners.cpp
+    lua/modules/floatingnumbers.cpp
+    lua/modules/i18n.cpp
+    lua/modules/items.cpp
+    lua/modules/log.cpp
+    lua/modules/monsters.cpp
+    lua/modules/player.cpp
+    lua/modules/render.cpp
+    lua/modules/system.cpp
+    lua/modules/towners.cpp
+    lua/repl.cpp)
+  set_source_files_properties(${_ctr_size_opt_srcs} PROPERTIES COMPILE_OPTIONS "-Os")
+endif()
+
 # We need to define all the object libraries first
 # because our workaround for transitive dependency support
 # requires targets to exist when calling `target_link_dependencies`

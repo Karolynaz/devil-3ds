@@ -8,7 +8,7 @@
 
 namespace devilution {
 
-void LuaInitialize();
+void LuaInitialize(bool reloadData = true);
 void LuaReloadActiveMods();
 void LuaShutdown();
 

@@ -240,7 +240,7 @@ void Blit(SDL_Surface *src, SDL_Rect *srcRect, SDL_Rect *dstRect)
 	// If the surface has a color key, we must stretch first and can then call BlitSurface.
 	if (SDL_HasColorKey(src)) {
 		SDLSurfaceUniquePtr stretched = SDLWrap::CreateRGBSurface(SDL_SWSURFACE, dstRect->w, dstRect->h, src->format->BitsPerPixel,
-		    src->format->Rmask, src->format->Gmask, src->format->BitsPerPixel, src->format->Amask);
+		    src->format->Rmask, src->format->Gmask, src->format->Bmask, src->format->Amask);
 		SDL_SetColorKey(stretched.get(), SDL_SRCCOLORKEY, src->format->colorkey);
 		if (src->format->palette != NULL)
 			SDL_SetPalette(stretched.get(), SDL_LOGPAL, src->format->palette->colors, 0, src->format->palette->ncolors);

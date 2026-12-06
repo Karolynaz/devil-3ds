@@ -29,6 +29,15 @@ struct CtrWorldFrame {
 /** @brief Sets the world for the next present only. A null pixels pointer cancels any pending scene. */
 void CTR_SetWorldFrame(const CtrWorldFrame &frame);
 
+/** @brief Optional native 320x240 bottom HUD buffer for one present, bypassing 640-wide scaling. */
+struct CtrBottomFrame {
+	const uint8_t *pixels = nullptr;
+	int pitch = 0;
+	bool dirty = true;
+};
+void CTR_SetBottomFrame(const CtrBottomFrame &frame);
+void CTR_RepeatBottomFrame();
+
 struct CtrHudOverlay {
 	const uint8_t *badges[4] {};
 	int experiencePixels = 0;

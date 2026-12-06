@@ -6,8 +6,10 @@ set(BUILD_ASSETS_MPQ OFF)
 set(DEVILUTIONX_SYSTEM_LIBSODIUM OFF)
 set(DEVILUTIONX_STATIC_LIBSODIUM ON)
 set(DISABLE_ZERO_TIER ON)
-# Keep the existing exception policy while removing the unused transport.
-set(DEVILUTIONX_DISABLE_EXCEPTIONS OFF)
+# Disable exceptions and RTTI now that ZeroTier is disabled; avoids unwind tables and typeinfo overhead on ARM11.
+set(DEVILUTIONX_DISABLE_EXCEPTIONS ON)
+set(DEVILUTIONX_DISABLE_RTTI ON)
+add_compile_options(-fno-math-errno -fno-trapping-math -fno-signed-zeros)
 set(MPQFS_FILE_BUFFER_SIZE 32768)
 set(NOEXIT ON)
 
@@ -19,7 +21,7 @@ find_package(CITRO3D REQUIRED)
 
 list(APPEND DEVILUTIONX_PLATFORM_SUBDIRECTORIES platform/ctr)
 list(APPEND DEVILUTIONX_PLATFORM_LINK_LIBRARIES libdevilutionx_ctr)
-list(APPEND DEVILUTIONX_PLATFORM_COMPILE_DEFINITIONS __3DS__)
+list(APPEND DEVILUTIONX_PLATFORM_COMPILE_DEFINITIONS __3DS__ DEFAULT_AUDIO_RESAMPLING_QUALITY=0)
 
 # The 3ds build handles the stripping in a custom way.
 set(DEVILUTIONX_DISABLE_STRIP ON)

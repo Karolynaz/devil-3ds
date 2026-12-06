@@ -1,5 +1,6 @@
 #include "engine/render/primitive_render.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -38,7 +39,7 @@ void DrawHalfTransparentUnalignedBlendedRectTo(const Surface &out, unsigned sx, 
 	}
 }
 
-#if DEVILUTIONX_PALETTE_TRANSPARENCY_BLACK_16_LUT && !defined(__3DS__)
+#if DEVILUTIONX_PALETTE_TRANSPARENCY_BLACK_16_LUT
 // Expects everything to be 4-byte aligned.
 void DrawHalfTransparentAligned32BlendedRectTo(const Surface &out, unsigned sx, unsigned sy, unsigned width, unsigned height)
 {
@@ -47,10 +48,33 @@ void DrawHalfTransparentAligned32BlendedRectTo(const Surface &out, unsigned sx, 
 	auto *pix = reinterpret_cast<uint32_t *>(out.at(static_cast<int>(sx), static_cast<int>(sy)));
 	assert(reinterpret_cast<intptr_t>(pix) % 4 == 0);
 
-	const uint16_t *lookupTable = paletteTransparencyLookupBlack16;
-
 	const unsigned skipX = (out.pitch() - width) / 4;
 	width /= 4;
+#ifdef __3DS__
+	if (CtrIsUiLayer(out)) {
+		uint8_t dimLookup[256];
+		std::memcpy(dimLookup, paletteTransparencyLookup[0], sizeof(dimLookup));
+		dimLookup[CtrWorldKeyIndex] = CtrWorldDimKeyIndex;
+		while (height-- > 0) {
+			for (unsigned i = 0; i < width; ++i, ++pix) {
+				const uint32_t v = *pix;
+				if (v == 0x02020202u) {
+					*pix = 0x01010101u;
+				} else {
+					const uint32_t b0 = dimLookup[v & 0xFF];
+					const uint32_t b1 = dimLookup[(v >> 8) & 0xFF];
+					const uint32_t b2 = dimLookup[(v >> 16) & 0xFF];
+					const uint32_t b3 = dimLookup[v >> 24];
+					*pix = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+				}
+			}
+			pix += skipX;
+		}
+		return;
+	}
+#endif
+	const uint16_t *lookupTable = paletteTransparencyLookupBlack16;
+
 	while (height-- > 0) {
 		for (unsigned i = 0; i < width; ++i, ++pix) {
 			const uint32_t v = *pix;
@@ -67,11 +91,14 @@ void DrawHalfTransparentBlendedRectTo(const Surface &out, unsigned sx, unsigned 
 
 	// First, draw the leading unaligned part.
 	if (sx % 4 != 0) {
-		const unsigned w = 4 - (sx % 4);
+		const unsigned w = std::min(width, 4 - (sx % 4));
 		DrawHalfTransparentUnalignedBlendedRectTo(out, sx, sy, w, height, 0);
 		sx += w;
 		width -= w;
 	}
+
+	if (width == 0)
+		return;
 
 	if (static_cast<int>(sx + width) == out.w()) {
 		// The pitch is 4-byte aligned, so we can simply extend the width to the pitch.
@@ -83,14 +110,11 @@ void DrawHalfTransparentBlendedRectTo(const Surface &out, unsigned sx, unsigned 
 		width -= w;
 	}
 
+	if (width == 0)
+		return;
+
 	// Now everything is divisible by 4. Draw the aligned part.
 	DrawHalfTransparentAligned32BlendedRectTo(out, sx, sy, width, height);
-}
-#elif defined(__3DS__)
-// The 16 bit table cannot make the dim key, so the 3DS always blends with black per pixel.
-void DrawHalfTransparentBlendedRectTo(const Surface &out, unsigned sx, unsigned sy, unsigned width, unsigned height)
-{
-	DrawHalfTransparentUnalignedBlendedRectTo(out, sx, sy, width, height, 0);
 }
 #else
 #define DrawHalfTransparentBlendedRectTo DrawHalfTransparentUnalignedBlendedRectTo

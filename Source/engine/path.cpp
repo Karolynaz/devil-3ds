@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <utility>
 
@@ -47,6 +48,7 @@ struct FrontierNode {
 	// Current best guess of the cost of the path to destination
 	// if it goes through this node.
 	CostType f;
+	uint8_t isDiagonal;
 };
 
 struct ExploredNode {
@@ -57,7 +59,45 @@ struct ExploredNode {
 	CostType g;
 };
 
-// A simple map with a fixed number of buckets and static storage.
+constexpr size_t PathGridSize = 128;
+
+struct FastExploredGrid {
+	ExploredNode nodes[PathGridSize][PathGridSize];
+	uint16_t gen[PathGridSize][PathGridSize];
+	uint16_t currentGen = 0;
+
+	void reset()
+	{
+		if (++currentGen == 0) {
+			std::memset(gen, 0, sizeof(gen));
+			currentGen = 1;
+		}
+	}
+
+	[[nodiscard]] const ExploredNode *find(const PointT &point) const
+	{
+		if (point.x >= PathGridSize || point.y >= PathGridSize)
+			return nullptr;
+		return gen[point.x][point.y] == currentGen ? &nodes[point.x][point.y] : nullptr;
+	}
+
+	[[nodiscard]] ExploredNode *find(const PointT &point)
+	{
+		if (point.x >= PathGridSize || point.y >= PathGridSize)
+			return nullptr;
+		return gen[point.x][point.y] == currentGen ? &nodes[point.x][point.y] : nullptr;
+	}
+
+	void emplace(const PointT &point, const ExploredNode &exploredNode)
+	{
+		gen[point.x][point.y] = currentGen;
+		nodes[point.x][point.y] = exploredNode;
+	}
+};
+
+FastExploredGrid SharedExploredGrid;
+
+// A simple map with a fixed number of buckets and static storage (fallback for >= 128 coords).
 class ExploredNodes {
 	static const size_t NumBuckets = 64;
 	static const size_t BucketCapacity = 3 * MaxPathNodes / NumBuckets;
@@ -152,6 +192,27 @@ CostType GetHeuristicCost(PointT startPosition, PointT destinationPosition)
 	return (diagSteps * PathDiagonalStepCost) + (axisAlignedSteps * PathAxisAlignedStepCost);
 }
 
+int ReconstructPathFast(const FastExploredGrid &explored, PointT dest, int8_t *path, size_t maxPathLength)
+{
+	size_t len = 0;
+	PointT cur = dest;
+	while (true) {
+		const ExploredNode *const it = explored.find(cur);
+		if (it == nullptr) app_fatal("Failed to reconstruct path");
+		if (it->g == 0) break; // reached start
+		if (len == maxPathLength) {
+			// Path too long.
+			len = 0;
+			break;
+		}
+		path[len++] = GetPathDirection(it->prev, cur);
+		cur = it->prev;
+	}
+	std::reverse(path, path + len);
+	std::fill(path + len, path + maxPathLength, -1);
+	return static_cast<int>(len);
+}
+
 int ReconstructPath(const ExploredNodes &explored, PointT dest, int8_t *path, size_t maxPathLength)
 {
 	size_t len = 0;
@@ -193,31 +254,81 @@ int FindPath(tl::function_ref<bool(Point, Point)> canStep, tl::function_ref<bool
 	}
 
 	StaticVector<FrontierNode, MaxPathNodes> frontier;
+
+	if (start.x < PathGridSize && start.y < PathGridSize && dest.x < PathGridSize && dest.y < PathGridSize
+	    && start.x + maxPathLength < PathGridSize && start.y + maxPathLength < PathGridSize) {
+		SharedExploredGrid.reset();
+		frontier.emplace_back(FrontierNode { .position = start, .f = initialHeuristicCost, .isDiagonal = 0 });
+		SharedExploredGrid.emplace(start, ExploredNode { .prev = {}, .g = 0 });
+
+		const auto frontierComparator = [&dest](const FrontierNode &a, const FrontierNode &b) {
+			if (a.f != b.f) return a.f > b.f;
+			const CostType hA = GetHeuristicCost(a.position, dest);
+			const CostType hB = GetHeuristicCost(b.position, dest);
+			if (hA != hB) return hA > hB;
+			if (a.isDiagonal != b.isDiagonal) return b.isDiagonal != 0;
+			if (a.position.x != b.position.x) return a.position.x > b.position.x;
+			return a.position.y > b.position.y;
+		};
+
+		while (!frontier.empty()) {
+			const FrontierNode cur = frontier.front();
+			if (cur.position == destinationPosition) {
+				return ReconstructPathFast(SharedExploredGrid, cur.position, path, maxPathLength);
+			}
+
+			std::pop_heap(frontier.begin(), frontier.end(), frontierComparator);
+			frontier.pop_back();
+			const CostType curG = SharedExploredGrid.find(cur.position)->g;
+
+			if (curG >= PathDiagonalStepCost * maxPathLength) continue;
+			if (curG + GetHeuristicCost(cur.position, dest) > cur.f) continue;
+
+			for (const DisplacementOf<int8_t> d : PathDirs) {
+				if ((cur.position.x == 0 && d.deltaX < 0) || (cur.position.y == 0 && d.deltaY < 0)) continue;
+				const PointT neighborPos = cur.position + d;
+				if (neighborPos.x >= PathGridSize || neighborPos.y >= PathGridSize) continue;
+				const bool ok = posOk(neighborPos);
+				if (ok) {
+					if (!canStep(cur.position, neighborPos)) continue;
+				} else {
+					if (neighborPos != dest) continue;
+				}
+				const bool isDiag = d.deltaX != 0 && d.deltaY != 0;
+				const CostType g = curG + (isDiag ? PathDiagonalStepCost : PathAxisAlignedStepCost);
+				bool improved = false;
+				if (ExploredNode *it = SharedExploredGrid.find(neighborPos); it == nullptr) {
+					SharedExploredGrid.emplace(neighborPos, ExploredNode { .prev = cur.position, .g = g });
+					improved = true;
+				} else if (it->g > g) {
+					it->prev = cur.position;
+					it->g = g;
+					improved = true;
+				}
+				if (improved) {
+					const CostType f = g + GetHeuristicCost(neighborPos, dest);
+					if (frontier.size() < MaxPathNodes) {
+						frontier.emplace_back(FrontierNode { .position = neighborPos, .f = f, .isDiagonal = static_cast<uint8_t>(isDiag ? 1 : 0) });
+						std::push_heap(frontier.begin(), frontier.end(), frontierComparator);
+					}
+				}
+			}
+		}
+		return 0;
+	}
+
 	ExploredNodes explored;
 	{
-		frontier.emplace_back(FrontierNode { .position = start, .f = initialHeuristicCost });
+		frontier.emplace_back(FrontierNode { .position = start, .f = initialHeuristicCost, .isDiagonal = 0 });
 		explored.emplace(start, ExploredNode { .prev = {}, .g = 0 });
 	}
 
-	const auto frontierComparator = [&explored, &dest](const FrontierNode &a, const FrontierNode &b) {
-		// We use heap functions from <algorithm> which form a max-heap.
-		// We reverse the comparison sign here to get a min-heap.
+	const auto frontierComparator = [&dest](const FrontierNode &a, const FrontierNode &b) {
 		if (a.f != b.f) return a.f > b.f;
-
-		// For nodes with the same f-score, prefer the ones with lower
-		// heuristic cost (likely to be closer to the goal).
 		const CostType hA = GetHeuristicCost(a.position, dest);
 		const CostType hB = GetHeuristicCost(b.position, dest);
 		if (hA != hB) return hA > hB;
-
-		// Prefer diagonal steps first.
-		const ExploredNode &aInfo = explored.find(a.position)->second;
-		const ExploredNode &bInfo = explored.find(b.position)->second;
-		const bool isDiagonalA = IsDiagonalStep(aInfo.prev, a.position);
-		const bool isDiagonalB = IsDiagonalStep(bInfo.prev, b.position);
-		if (isDiagonalA != isDiagonalB) return isDiagonalB;
-
-		// Finally, disambiguate by coordinate:
+		if (a.isDiagonal != b.isDiagonal) return b.isDiagonal != 0;
 		if (a.position.x != b.position.x) return a.position.x > b.position.x;
 		return a.position.y > b.position.y;
 	};
@@ -254,7 +365,8 @@ int FindPath(tl::function_ref<bool(Point, Point)> canStep, tl::function_ref<bool
 				// We allow targeting a non-walkable node if it is the destination.
 				if (neighborPos != dest) continue;
 			}
-			const CostType g = curG + GetDistance(cur.position, neighborPos);
+			const bool isDiag = d.deltaX != 0 && d.deltaY != 0;
+			const CostType g = curG + (isDiag ? PathDiagonalStepCost : PathAxisAlignedStepCost);
 			if (curG >= PathDiagonalStepCost * maxPathLength) continue;
 			bool improved = false;
 			if (auto *it = explored.find(neighborPos); it == explored.end()) {
@@ -272,7 +384,7 @@ int FindPath(tl::function_ref<bool(Point, Point)> canStep, tl::function_ref<bool
 				if (frontier.size() < MaxPathNodes) {
 					// We always push the node to the heap, even if the same position already exists in it.
 					// When popping from the heap, we discard invalid nodes by checking that `g + h <= f`.
-					frontier.emplace_back(FrontierNode { .position = neighborPos, .f = f });
+					frontier.emplace_back(FrontierNode { .position = neighborPos, .f = f, .isDiagonal = static_cast<uint8_t>(isDiag ? 1 : 0) });
 					std::push_heap(frontier.begin(), frontier.end(), frontierComparator);
 				}
 			}

@@ -364,6 +364,15 @@ void DrawFont(const Surface &out, Point position, ClxSprite glyph, text_color co
 				    ? ScaleBoundary(nativeOrigin + x, scale) - out.region.x
 				    : position.x + ScaleBoundary(x, scale);
 			};
+			std::array<int16_t, 70> bxLut {};
+			const bool useBxLut = (w + 2) < static_cast<int>(bxLut.size());
+			if (useBxLut) {
+				for (int i = 0; i <= w + 2; ++i)
+					bxLut[i] = static_cast<int16_t>(boundary(i - 1));
+			}
+			auto getBx = [&](int ox) -> int {
+				return useBxLut ? bxLut[ox + 1] : boundary(ox);
+			};
 			if (outline) {
 				static OwnedSurface outlineSurface(66, 66);
 				if (outlineSurface.w() < w + 2 || outlineSurface.h() < h + 2) {
@@ -371,8 +380,8 @@ void DrawFont(const Surface &out, Point position, ClxSprite glyph, text_color co
 				}
 				// Index 1 is a sentinel. The outline renderer writes index 0, which
 				// is opaque black for the outline but transparent for the glyph.
-				SDL_Rect outlineRect { 0, 0, w + 2, h + 2 };
-				SDL_FillSurfaceRect(outlineSurface.surface, &outlineRect, 1);
+				for (int row = 0; row < h + 2; ++row)
+					std::memset(outlineSurface.at(0, row), 1, static_cast<size_t>(w + 2));
 				ClxDrawOutlineSkipColorZero(outlineSurface, 0, { 1, h }, glyph);
 				const int outW = out.w();
 				const int outH = out.h();
@@ -381,15 +390,16 @@ void DrawFont(const Surface &out, Point position, ClxSprite glyph, text_color co
 					const int dstY = position.y + y - 1;
 					if (dstY < 0 || dstY >= outH)
 						continue;
+					uint8_t *dstRow = &out[{ 0, dstY }];
 					for (int x = 0; x < w + 2; ++x) {
 						if (srcRow[x] != 0)
 							continue;
 						const int outlineX = x - 1;
-						const int dstX0 = boundary(outlineX);
-						const int dstX1 = boundary(outlineX + 1);
+						const int dstX0 = getBx(outlineX);
+						const int dstX1 = getBx(outlineX + 1);
 						for (int dstX = dstX0; dstX < dstX1; ++dstX) {
 							if (dstX >= 0 && dstX < outW)
-								out[{ dstX, dstY }] = 0;
+								dstRow[dstX] = 0;
 						}
 					}
 				}
@@ -398,8 +408,8 @@ void DrawFont(const Surface &out, Point position, ClxSprite glyph, text_color co
 			if (glyphSurface.w() < w || glyphSurface.h() < h) {
 				glyphSurface = OwnedSurface(std::max(64, w), std::max(64, h));
 			}
-			SDL_Rect glyphRect { 0, 0, w, h };
-			SDL_FillSurfaceRect(glyphSurface.surface, &glyphRect, 0);
+			for (int row = 0; row < h; ++row)
+				std::memset(glyphSurface.at(0, row), 0, static_cast<size_t>(w));
 
 			if (!gbRunGame && color == ColorWhite) {
 				static constexpr auto MenuWhiteTranslation = [] {
@@ -433,8 +443,8 @@ void DrawFont(const Surface &out, Point position, ClxSprite glyph, text_color co
 							if (dstX0 >= 0 && dstX0 < outW) dstRow[dstX0] = c;
 							if (dstX1 >= 0 && dstX1 < outW) dstRow[dstX1] = c;
 						} else {
-							const int dstX0 = boundary(x);
-							const int dstX1 = boundary(x + 1);
+							const int dstX0 = getBx(x);
+							const int dstX1 = getBx(x + 1);
 							for (int dx = dstX0; dx < dstX1; ++dx) {
 								if (dx >= 0 && dx < outW) dstRow[dx] = c;
 							}

@@ -12,6 +12,7 @@
 #endif
 #ifdef __3DS__
 #include "platform/ctr/system.h"
+#include "platform/ctr/update.hpp"
 #endif
 #ifdef __vita__
 #include "platform/vita/network.h"
@@ -44,6 +45,7 @@ extern "C" int main(int argc, char **argv)
 #endif
 #ifdef __3DS__
 	ctr_sys_init();
+	devilution::CtrSetExecutablePath(argc > 0 ? argv[0] : nullptr);
 #endif
 #ifdef __vita__
 	vita_enable_network();

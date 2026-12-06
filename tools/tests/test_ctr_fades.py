@@ -51,6 +51,8 @@ std::array<uint8_t,400*240*3> left{},right{},bottom{};
 bool gspHasGpuRight() { return true; } void gfxSet3D(bool) {}
 u8 *gfxGetFramebuffer(gfxScreen_t s,gfx3dSide_t eye,u16 *,u16 *) { return s==GFX_BOTTOM?bottom.data():eye==GFX_RIGHT?right.data():left.data(); }
 GSPGPU_FramebufferFormat gfxGetScreenFormat(gfxScreen_t) { return GSP_BGR8_OES; }
+void gfxSetScreenFormat(gfxScreen_t, GSPGPU_FramebufferFormat) {}
+void GSPGPU_FlushDataCache(const void *, u32) {}
 void gfxFlushBuffers() {} void gspWaitForVBlank() {} void gfxScreenSwapBuffers(gfxScreen_t,bool) {}
 bool C3D_FrameBegin(int) { return true; } void C3D_FrameEnd(int) {}
 float osGet3DSliderState() { return 0; }

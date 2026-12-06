@@ -1,4 +1,5 @@
 #include "mpq/mpq_reader.hpp"
+#include "mpq/mpq_sdl_rwops.hpp"
 
 #include <cerrno>
 #include <cstring>
@@ -54,6 +55,7 @@ MpqArchive::MpqArchive(MpqArchive &&other) noexcept
 MpqArchive &MpqArchive::operator=(MpqArchive &&other) noexcept
 {
 	if (this != &other) {
+		ReleasePooledMpqClones(archive_);
 		mpqfs_close(archive_);
 		path_ = std::move(other.path_);
 		archive_ = other.archive_;
@@ -64,6 +66,7 @@ MpqArchive &MpqArchive::operator=(MpqArchive &&other) noexcept
 
 MpqArchive::~MpqArchive()
 {
+	ReleasePooledMpqClones(archive_);
 	mpqfs_close(archive_);
 }
 

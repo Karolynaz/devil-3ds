@@ -1,5 +1,7 @@
 #include "utils/soundsample.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -69,7 +71,25 @@ constexpr float StereoSeparation = 6000.F;
 float VolumeLogToLinear(int logVolume, int logMin, int logMax)
 {
 	const auto logScaled = math::Remap(static_cast<float>(logMin), static_cast<float>(logMax), MillibelMin, MillibelMax, static_cast<float>(logVolume));
+#ifdef __3DS__
+	constexpr int LutSize = 256;
+	static const std::array<float, LutSize> VolumeLut = []() {
+		std::array<float, LutSize> lut {};
+		for (int i = 0; i < LutSize; ++i) {
+			const float db = MillibelMin + (MillibelMax - MillibelMin) * (static_cast<float>(i) / static_cast<float>(LutSize - 1));
+			lut[i] = std::pow(LogBase, db / VolumeScale);
+		}
+		return lut;
+	}();
+	const float t = std::clamp((logScaled - MillibelMin) / (MillibelMax - MillibelMin), 0.0f, 1.0f) * static_cast<float>(LutSize - 1);
+	const int idx = static_cast<int>(t);
+	if (idx >= LutSize - 1)
+		return VolumeLut[LutSize - 1];
+	const float frac = t - static_cast<float>(idx);
+	return VolumeLut[idx] + (VolumeLut[idx + 1] - VolumeLut[idx]) * frac;
+#else
 	return std::pow(LogBase, logScaled / VolumeScale); // linVolume
+#endif
 }
 
 #ifdef USE_SDL3
@@ -108,7 +128,25 @@ float PanLogToLinear(int logPan)
 	if (logPan == 0)
 		return 0;
 
+#ifdef __3DS__
+	constexpr int LutSize = 256;
+	static const std::array<float, LutSize> PanLut = []() {
+		std::array<float, LutSize> lut {};
+		for (int i = 0; i < LutSize; ++i) {
+			const float pan = -10000.0f * (static_cast<float>(i) / static_cast<float>(LutSize - 1));
+			lut[i] = std::pow(LogBase, pan / StereoSeparation);
+		}
+		return lut;
+	}();
+	const float absPan = std::clamp(static_cast<float>(std::abs(logPan)), 0.0f, 10000.0f);
+	const float t = (absPan / 10000.0f) * static_cast<float>(LutSize - 1);
+	const int idx = static_cast<int>(t);
+	const float factor = (idx >= LutSize - 1)
+	    ? PanLut[LutSize - 1]
+	    : (PanLut[idx] + (PanLut[idx + 1] - PanLut[idx]) * (t - static_cast<float>(idx)));
+#else
 	auto factor = std::pow(LogBase, static_cast<float>(-std::abs(logPan)) / StereoSeparation);
+#endif
 
 	return copysign(1.F - factor, static_cast<float>(logPan));
 }

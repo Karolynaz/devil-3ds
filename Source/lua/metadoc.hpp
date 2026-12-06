@@ -34,6 +34,16 @@ inline std::string LuaUserdataMemberTypeKey(std::string_view key)
 }
 
 namespace lua_metadoc_internal {
+#ifdef __3DS__
+template <typename U>
+void SetUsertypeSignatureAndDocstring(sol::usertype<U> & /*table*/, std::string_view /*key*/, const char * /*signature*/, const char * /*doc*/, LuaUserdataMemberType /*memberType*/)
+{
+}
+
+inline void SetSignatureAndDocstring(sol::table & /*table*/, std::string_view /*key*/, const char * /*signature*/, const char * /*doc*/)
+{
+}
+#else
 template <typename U>
 void SetUsertypeSignatureAndDocstring(sol::usertype<U> &table, std::string_view key, const char *signature, const char *doc, LuaUserdataMemberType memberType)
 {
@@ -47,6 +57,7 @@ inline void SetSignatureAndDocstring(sol::table &table, std::string_view key, co
 	table.set(LuaSignatureKey(key), signature);
 	table.set(LuaDocstringKey(key), doc);
 }
+#endif
 } // namespace lua_metadoc_internal
 
 template <typename U, typename T>
@@ -95,7 +106,11 @@ template <typename T>
 void LuaSetDocFn(sol::table &table, std::string_view key, const char *signature, T &&value)
 {
 	table.set_function(key, std::forward<T>(value));
+#ifdef __3DS__
+	(void)signature;
+#else
 	table.set(LuaSignatureKey(key), signature);
+#endif
 }
 
 inline std::optional<std::string> GetSignature(const sol::table &table, std::string_view key)

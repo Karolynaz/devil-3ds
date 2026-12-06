@@ -242,9 +242,15 @@ using OutlineRowSolidRuns = StaticVector<std::pair<uint8_t, uint8_t>, (MaxOutlin
 struct OutlinePixelsCacheEntry {
 	OutlinePixels outlinePixels;
 	const void *spriteData = nullptr;
-	bool skipColorIndexZero;
+	bool skipColorIndexZero = false;
 };
-OutlinePixelsCacheEntry OutlinePixelsCache;
+constexpr size_t OutlinePixelsCacheSlots = 8;
+OutlinePixelsCacheEntry OutlinePixelsCache[OutlinePixelsCacheSlots];
+
+size_t OutlineCacheSlot(const void *spriteData)
+{
+	return (reinterpret_cast<uintptr_t>(spriteData) >> 4) & (OutlinePixelsCacheSlots - 1);
+}
 
 void PopulateOutlinePixelsForRow(
     const OutlineRowSolidRuns &runs,
@@ -366,8 +372,13 @@ void GetOutline(ClxSprite sprite, OutlinePixels &result) // NOLINT(readability-f
 		solidRunAbove->clear();
 
 		if (x > static_cast<int>(width + 1)) {
-			// Transparent overrun.
-			const unsigned numWholeTransparentLines = (x - 1) / width;
+			// Transparent overrun (usually 1-3 lines; subtraction avoids software division on ARMv6K).
+			unsigned numWholeTransparentLines = 0;
+			int rem = x - 1;
+			while (rem >= static_cast<int>(width)) {
+				rem -= static_cast<int>(width);
+				++numWholeTransparentLines;
+			}
 			if (numWholeTransparentLines > 1) {
 				if (!solidRun->empty()) {
 					PopulateOutlinePixelsForRow(*solidRun, rowBelow, row, rowAbove, y, result);
@@ -377,7 +388,7 @@ void GetOutline(ClxSprite sprite, OutlinePixels &result) // NOLINT(readability-f
 			}
 			if (numWholeTransparentLines > 2) std::fill_n(rowBelow, width, false);
 			y -= static_cast<uint8_t>(numWholeTransparentLines);
-			x = static_cast<int>((x - 1) % width) + 1;
+			x = rem + 1;
 		} else {
 			--y;
 			x = 1;
@@ -390,31 +401,33 @@ void GetOutline(ClxSprite sprite, OutlinePixels &result) // NOLINT(readability-f
 }
 
 template <bool SkipColorIndexZero>
-void UpdateOutlinePixelsCache(ClxSprite sprite)
+const OutlinePixels &UpdateOutlinePixelsCache(ClxSprite sprite)
 {
-	if (OutlinePixelsCache.spriteData == sprite.pixelData()
-	    && OutlinePixelsCache.skipColorIndexZero == SkipColorIndexZero) {
-		return;
+	OutlinePixelsCacheEntry &entry = OutlinePixelsCache[OutlineCacheSlot(sprite.pixelData())];
+	if (entry.spriteData == sprite.pixelData()
+	    && entry.skipColorIndexZero == SkipColorIndexZero) {
+		return entry.outlinePixels;
 	}
-	OutlinePixelsCache.skipColorIndexZero = SkipColorIndexZero;
-	OutlinePixelsCache.spriteData = sprite.pixelData();
-	OutlinePixelsCache.outlinePixels.clear();
-	GetOutline<SkipColorIndexZero>(sprite, OutlinePixelsCache.outlinePixels);
+	entry.skipColorIndexZero = SkipColorIndexZero;
+	entry.spriteData = sprite.pixelData();
+	entry.outlinePixels.clear();
+	GetOutline<SkipColorIndexZero>(sprite, entry.outlinePixels);
+	return entry.outlinePixels;
 }
 
 template <bool SkipColorIndexZero>
 void RenderClxOutline(const Surface &out, Point position, ClxSprite sprite, uint8_t color)
 {
-	UpdateOutlinePixelsCache<SkipColorIndexZero>(sprite);
+	const OutlinePixels &outlinePixels = UpdateOutlinePixelsCache<SkipColorIndexZero>(sprite);
 	--position.x;
 	position.y -= sprite.height();
 	if (position.x >= 0 && position.x + sprite.width() + 2 < out.w()
 	    && position.y >= 0 && position.y + sprite.height() + 2 < out.h()) {
-		for (const auto &[x, y] : OutlinePixelsCache.outlinePixels) {
+		for (const auto &[x, y] : outlinePixels) {
 			*out.at(position.x + x, position.y + y) = color;
 		}
 	} else {
-		for (const auto &[x, y] : OutlinePixelsCache.outlinePixels) {
+		for (const auto &[x, y] : outlinePixels) {
 			out.SetPixel(Point(position.x + x, position.y + y), color);
 		}
 	}
@@ -626,7 +639,9 @@ void ClxDrawOutlineSkipColorZero(const Surface &out, uint8_t col, Point position
 
 void ClearClxDrawCache()
 {
-	OutlinePixelsCache.spriteData = nullptr;
+	for (auto &entry : OutlinePixelsCache) {
+		entry.spriteData = nullptr;
+	}
 }
 
 } // namespace devilution
