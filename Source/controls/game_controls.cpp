@@ -220,9 +220,15 @@ bool GetGameAction(const SDL_Event &event, ControllerButtonEvent ctrlEvent, Game
 
 	if (gmenu_is_active() || IsPlayerInStore())
 		translation = TranslateControllerButtonToGameMenuKey(ctrlEvent.button);
-	else if (inGameMenu)
-		translation = TranslateControllerButtonToMenuKey(ctrlEvent.button);
-	else if (QuestLogIsOpen)
+	else if (inGameMenu) {
+#ifdef __3DS__
+		// Let A/B reach PressControllerButton/ReleaseControllerButton while a
+		// scrolling dialogue is open so it can be dismissed and the held-action
+		// state is released normally.
+		if (!qtextflag || IsNoneOf(ctrlEvent.button, ControllerButton_BUTTON_A, ControllerButton_BUTTON_B))
+#endif
+			translation = TranslateControllerButtonToMenuKey(ctrlEvent.button);
+	} else if (QuestLogIsOpen)
 		translation = TranslateControllerButtonToQuestLogKey(ctrlEvent.button);
 
 	if (translation != SDLK_UNKNOWN) {
@@ -1041,6 +1047,17 @@ bool HandleControllerButtonEvent(const SDL_Event &event, const ControllerButtonE
 	}
 	if (!ctrlEvent.up && ctrlEvent.button != ControllerButton_NONE)
 		StashItemButton.finished = true;
+	if (ctrlEvent.up) {
+		// A dialogue can open between the press and release; clear the held
+		// primary action before menu-key translation can swallow the release.
+		const ControllerButton releasedButton = ctrlEvent.button == ControllerButton_BUTTON_A ? ControllerButton_BUTTON_B
+		    : ctrlEvent.button == ControllerButton_BUTTON_B ? ControllerButton_BUTTON_A
+		                                                   : ctrlEvent.button;
+		if (releasedButton == ControllerButton_BUTTON_A && ControllerActionHeld == GameActionType_PRIMARY_ACTION) {
+			ControllerActionHeld = GameActionType_NONE;
+			LastPlayerAction = PlayerActionType::None;
+		}
+	}
 #endif
 
 	if (ctrlEvent.up && !PadmapperActionNameTriggeredByButtonEvent(ctrlEvent).empty()) {

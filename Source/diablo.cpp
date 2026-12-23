@@ -261,6 +261,11 @@ bool ProcessInput()
 		FinishSimulatedMouseClicks(MousePosition);
 #endif
 #ifdef __3DS__
+		if (qtextflag) {
+			// Opening a dialogue consumes the press that triggered it.
+			ControllerActionHeld = GameActionType_NONE;
+			LastPlayerAction = PlayerActionType::None;
+		}
 		const bool gamepadWorldFocus = ControlMode == ControlTypes::Gamepad && !IsPointAndClick()
 		    && !invflag && !CharFlag && !QuestLogIsOpen && !SpellbookFlag
 		    && !IsPlayerInStore() && !IsStashOpen && !IsVisualStoreOpen
