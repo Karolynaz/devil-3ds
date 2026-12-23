@@ -10,6 +10,7 @@
 #include "controls/plrctrls.h"
 #include "cursor.h"
 #include "engine/point.hpp"
+#include "minitext.h"
 #include "player.h"
 #include "stores.h"
 
@@ -59,6 +60,11 @@ void InvalidateTargets()
 
 void RepeatPlayerAction()
 {
+	// Do not reissue interactions while a scrolling dialogue is open; dungeon
+	// interactions would otherwise reopen the dialogue as soon as it closes.
+	if (qtextflag)
+		return;
+
 	if (pcurs != CURSOR_HAND)
 		return;
 
